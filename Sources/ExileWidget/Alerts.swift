@@ -10,6 +10,9 @@ import UserNotifications
 /// - thermal throttling for 60 s (every 30 min at most)
 @MainActor
 final class AlertCenter: ObservableObject {
+    /// Which kinds are switched on (set by the app from Settings).
+    var allows: (Settings.Item) -> Bool = { _ in true }
+
     var enabled = true {
         didSet { if !enabled { active = [] } }
     }
@@ -41,7 +44,7 @@ final class AlertCenter: ObservableObject {
         defer { if current != active { active = current } }
 
         // Runaway processes.
-        if let procs = s.processes?.topCPU {
+        if allows(.alertRunaway), let procs = s.processes?.topCPU {
             let hot = Set(procs.filter { $0.cpu >= 100 }.map(\.pid))
             for p in procs where p.cpu >= 100 {
                 let since = highCPUSince[p.pid] ?? now
@@ -61,7 +64,7 @@ final class AlertCenter: ObservableObject {
         }
 
         // Memory pressure.
-        if let m = s.memory, m.pressure == .critical {
+        if allows(.alertMemory), let m = s.memory, m.pressure == .critical {
             let since = pressureSince ?? now
             pressureSince = since
             if now.timeIntervalSince(since) >= 30 {
@@ -75,7 +78,7 @@ final class AlertCenter: ObservableObject {
         }
 
         // Disk space.
-        if let d = s.disk, d.isCritical {
+        if allows(.alertDisk), let d = s.disk, d.isCritical {
             current.append("disk: još \(Fmt.capacity(d.available)) slobodno")
             send(id: "disk", cooldown: 6 * 3600,
                  title: "Disk je skoro pun",
@@ -83,7 +86,7 @@ final class AlertCenter: ObservableObject {
         }
 
         // Thermal throttling.
-        if let t = s.thermal, t.throttling {
+        if allows(.alertThermal), let t = s.thermal, t.throttling {
             let since = throttleSince ?? now
             throttleSince = since
             if now.timeIntervalSince(since) >= 60 {
@@ -106,7 +109,7 @@ final class AlertCenter: ObservableObject {
         let now = Date()
         if cooldown > 0, let last = lastSent[id], now.timeIntervalSince(last) < cooldown { return }
         lastSent[id] = now
-        guard Self.notificationsAvailable else { return }
+        guard Self.notificationsAvailable, allows(.alertNotify) else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body

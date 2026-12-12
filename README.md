@@ -51,10 +51,25 @@ Requires macOS 14 or newer.
 Update: `git -C ~/exile-widget pull && ~/exile-widget/install.sh`
 Remove: `~/exile-widget/install.sh --uninstall`
 
+## Network flows (right side)
+
+Top-right of the desktop: where the traffic goes. Processes on the left, the ports (services) they talk to on
+the right, linked by curves along which particles move the way the data does: downloads towards the process,
+uploads towards the port. More and faster particles mean more traffic. Under each port: the servers behind it.
+
+Below: the active connections (process → server · port, ↓/↑ rate) and the ports this Mac listens on, marked
+*ka mreži* when reachable from the network (TCP ones in orange) or *samo ovaj Mac* when bound to loopback.
+
+Source: one `nettop -L 1` snapshot (all processes, no root, about 40 ms) per refresh, only while the panel is
+visible; rates are differences between snapshots. Server names come from reverse DNS through the system
+resolver, cached, never for private addresses (switch it off in the settings). The center stages move into the
+space between the widget and this panel and scale down if needed.
+
 ## Use
 
-The pulse icon in the menu bar shows and hides sections and sets the refresh interval, the brightness (100–40%)
-and start at login.
+The pulse icon in the menu bar: *Podešavanja…* (⌘,) has a checkbox for every section and its parts (CPU cores,
+graphs, memory details, network apps, each part of the right panel, each kind of alert), brightness, refresh
+interval and start at login. *Prikaz* in the menu switches whole sections.
 
 **Hold ⌥ (Option)** and the widget takes clicks; let go and it is wallpaper again:
 

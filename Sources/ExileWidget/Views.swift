@@ -217,9 +217,11 @@ struct BigValue: View {
 
 struct HeaderSection: View {
     @ObservedObject var monitor: Monitor
+    @EnvironmentObject var settings: Settings
     let p: Palette
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+          if settings.isVisible(.headerSystem) {
             Text("\(SystemInfo.chip) · \(SystemInfo.performanceCores)P + \(SystemInfo.efficiencyCores)E · \(Fmt.gib(SystemInfo.memory, digits: 0)) GB")
                 .font(labelFont).tracking(1.6)
                 .foregroundStyle(p.label)
@@ -227,7 +229,8 @@ struct HeaderSection: View {
             Text("up \(Fmt.duration(monitor.uptime))   load \(String(format: "%.2f  %.2f  %.2f", l.0, l.1, l.2))")
                 .font(smallFont)
                 .foregroundStyle(p.secondary)
-            if let t = monitor.thermal, t.cpu != nil || !t.fans.isEmpty {
+          }
+            if settings.isVisible(.headerThermal), let t = monitor.thermal, t.cpu != nil || !t.fans.isEmpty {
                 HStack(spacing: 10) {
                     if let c = t.cpu { temp("CPU", c) }
                     if let g = t.gpu { temp("GPU", g) }
@@ -255,6 +258,7 @@ extension HeaderSection {
 
 struct CPUSection: View {
     @ObservedObject var monitor: Monitor
+    @EnvironmentObject var settings: Settings
     let p: Palette
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -263,16 +267,21 @@ struct CPUSection: View {
                 let v = monitor.cpu?.total ?? 0
                 BigValue(number: Fmt.percent(v), unit: "%", color: v > 0.9 ? p.warn : p.value, p: p)
                 Spacer(minLength: 12)
-                if let c = monitor.cpu { CoreBars(perCore: c.perCore, p: p).padding(.bottom, 6) }
+                if settings.isVisible(.cpuCores), let c = monitor.cpu {
+                    CoreBars(perCore: c.perCore, p: p).padding(.bottom, 6)
+                }
             }
-            Sparkline(values: monitor.cpuHistory.values, capacity: monitor.cpuHistory.capacity, p: p)
-                .frame(height: 26)
+            if settings.isVisible(.cpuGraph) {
+                Sparkline(values: monitor.cpuHistory.values, capacity: monitor.cpuHistory.capacity, p: p)
+                    .frame(height: 26)
+            }
         }
     }
 }
 
 struct GPUSection: View {
     @ObservedObject var monitor: Monitor
+    @EnvironmentObject var settings: Settings
     let p: Palette
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -283,8 +292,10 @@ struct GPUSection: View {
                     Text("%").font(.system(size: 11, weight: .light)).foregroundStyle(p.secondary)
                 }
                 .frame(width: 62, alignment: .leading)
-                Sparkline(values: monitor.gpuHistory.values, capacity: monitor.gpuHistory.capacity, p: p)
-                    .frame(height: 20)
+                if settings.isVisible(.gpuGraph) {
+                    Sparkline(values: monitor.gpuHistory.values, capacity: monitor.gpuHistory.capacity, p: p)
+                        .frame(height: 20)
+                }
             }
         }
     }
@@ -292,6 +303,7 @@ struct GPUSection: View {
 
 struct MemorySection: View {
     @ObservedObject var monitor: Monitor
+    @EnvironmentObject var settings: Settings
     let p: Palette
 
     var body: some View {
@@ -313,7 +325,8 @@ struct MemorySection: View {
                     Text("\(Fmt.percent(m.usedFraction))%")
                         .font(smallFont).foregroundStyle(p.secondary)
                 }
-                MemoryBar(m: m, p: p)
+                if settings.isVisible(.memoryBar) { MemoryBar(m: m, p: p) }
+                if settings.isVisible(.memoryDetail) {
                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 2) {
                     GridRow {
                         stat("app", m.app)
@@ -325,6 +338,7 @@ struct MemorySection: View {
                         stat("swap", m.swapUsed)
                         Color.clear.frame(width: 1, height: 1)
                     }
+                }
                 }
             }
         }
@@ -349,6 +363,7 @@ struct MemorySection: View {
 
 struct DiskSection: View {
     @ObservedObject var monitor: Monitor
+    @EnvironmentObject var settings: Settings
     let p: Palette
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -367,11 +382,15 @@ struct DiskSection: View {
                     Text("slobodno od \(Fmt.capacity(d.total))")
                         .font(smallFont).foregroundStyle(p.secondary)
                 }
-                ThinBar(fraction: d.usedFraction, p: p,
-                        tint: d.isCritical ? p.crit.opacity(0.6) : d.isLow ? p.warn.opacity(0.6) : nil)
-                HStack(spacing: 14) {
-                    rate("R", d.readPerSec)
-                    rate("W", d.writePerSec)
+                if settings.isVisible(.diskBar) {
+                    ThinBar(fraction: d.usedFraction, p: p,
+                            tint: d.isCritical ? p.crit.opacity(0.6) : d.isLow ? p.warn.opacity(0.6) : nil)
+                }
+                if settings.isVisible(.diskIO) {
+                    HStack(spacing: 14) {
+                        rate("R", d.readPerSec)
+                        rate("W", d.writePerSec)
+                    }
                 }
             }
         }
@@ -389,6 +408,7 @@ struct DiskSection: View {
 struct NetworkSection: View {
     @ObservedObject var monitor: Monitor
     @EnvironmentObject var interaction: Interaction
+    @EnvironmentObject var settings: Settings
     let p: Palette
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -402,7 +422,7 @@ struct NetworkSection: View {
                 let scale = max(
                     (monitor.netInHistory.values + monitor.netOutHistory.values).max() ?? 0,
                     64_000)
-                if let apps = monitor.processes?.network, !apps.isEmpty {
+                if settings.isVisible(.netApps), let apps = monitor.processes?.network, !apps.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(apps) { app in
                             HStack(spacing: 6) {
@@ -418,6 +438,7 @@ struct NetworkSection: View {
                         }
                     }
                 }
+                if settings.isVisible(.netGraph) {
                 VStack(spacing: 1) {
                     Sparkline(values: monitor.netInHistory.values, capacity: monitor.netInHistory.capacity,
                               maxValue: scale, p: p)
@@ -425,6 +446,7 @@ struct NetworkSection: View {
                     Sparkline(values: monitor.netOutHistory.values, capacity: monitor.netOutHistory.capacity,
                               maxValue: scale, inverted: true, p: p)
                         .frame(height: 9)
+                }
                 }
             }
         }
@@ -440,6 +462,7 @@ struct NetworkSection: View {
 
 struct PowerSection: View {
     @ObservedObject var monitor: Monitor
+    @EnvironmentObject var settings: Settings
     let p: Palette
     var body: some View {
         if let pw = monitor.power {
@@ -456,7 +479,7 @@ struct PowerSection: View {
                         Text(String(format: "%.1f W", w)).font(smallFont).foregroundStyle(p.secondary)
                     }
                 }
-                ThinBar(fraction: Double(pw.percent) / 100, p: p)
+                if settings.isVisible(.powerBar) { ThinBar(fraction: Double(pw.percent) / 100, p: p) }
             }
         }
     }
@@ -471,6 +494,7 @@ struct PowerSection: View {
 struct ProcessSection: View {
     @ObservedObject var monitor: Monitor
     @EnvironmentObject var interaction: Interaction
+    @EnvironmentObject var settings: Settings
     let p: Palette
 
     private let cpuWidth: CGFloat = 44
@@ -478,6 +502,7 @@ struct ProcessSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+          if settings.isVisible(.procTopCPU) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     SectionLabel(text: "Procesi", p: p)
@@ -514,7 +539,8 @@ struct ProcessSection: View {
                 }
             }
 
-            if let snap = monitor.processes, !snap.topMemory.isEmpty {
+          }
+            if settings.isVisible(.procTopMemory), let snap = monitor.processes, !snap.topMemory.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     SectionLabel(text: "Najviše memorije", p: p)
                     ForEach(snap.topMemory) { app in
@@ -574,7 +600,7 @@ struct WidgetRoot: View {
                 Text("⌥  klik na proces, aplikaciju, disk ili zaglavlje")
                     .font(smallFont).foregroundStyle(p.secondary)
             }
-            if settings.isVisible(.header) {
+            if settings.isVisible(.headerSystem) || settings.isVisible(.headerThermal) {
                 HeaderSection(monitor: monitor, p: p).optionClick { interaction.headerMenu() }
             }
             if settings.isVisible(.cpu) { CPUSection(monitor: monitor, p: p) }
@@ -585,7 +611,9 @@ struct WidgetRoot: View {
             }
             if settings.isVisible(.network) { NetworkSection(monitor: monitor, p: p) }
             if settings.isVisible(.power) { PowerSection(monitor: monitor, p: p) }
-            if settings.isVisible(.processes) { ProcessSection(monitor: monitor, p: p) }
+            if settings.isVisible(.procTopCPU) || settings.isVisible(.procTopMemory) {
+                ProcessSection(monitor: monitor, p: p)
+            }
         }
         .frame(width: WidgetLayout.contentWidth, alignment: .leading)
         .padding(.leading, WidgetLayout.leftMargin)

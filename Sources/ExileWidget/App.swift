@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ServiceManagement
 import SwiftUI
 import UserNotifications
@@ -35,6 +36,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // Center-of-desktop animations, stacked CPU above GPU.
     private var cpuWindow: DesktopWindow?, cpuView: CPUStageView?, cpuVisible = false
     private var metalWindow: DesktopWindow?, metalView: MetalStageView?, metalVisible = false
+    // Right side: network flows.
+    private var netWindow: DesktopWindow?, netView: NetStageView?, netVisible = false
+    private lazy var prefsWindow = PreferencesWindow(settings: settings) { [weak self] in self?.toggleLogin() }
+    private var observers: Set<AnyCancellable> = []
+    private var lastHidden: Set<String> = []
     private var statusItem: NSStatusItem!
     private var contentHeight: CGFloat = 0
     private var coverageTicks = 0
@@ -43,7 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = DesktopWindow()
         let host = ClickThroughHostingView(rootView: WidgetRoot(monitor: monitor, settings: settings, alerts: alerts)
-            .environmentObject(interaction))
+            .environmentObject(interaction)
+            .environmentObject(settings))
         host.wantsLayer = true
         host.layer?.backgroundColor = .clear
         window.contentView = host
@@ -58,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch ProcessInfo.processInfo.environment["EXILE_OPEN"] {
         case "history": DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.historyWindow.show() }
         case "folders": DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.foldersWindow.show() }
+        case "settings": DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.prefsWindow.show() }
         default: break
         }
 
@@ -66,9 +74,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
 
         setUpStatusItem()
+        alerts.allows = { [weak self] item in self?.settings.isVisible(item) ?? true }
         alerts.enabled = settings.isVisible(.alerts)
         if alerts.enabled { alerts.requestPermission() }
+        monitor.flowDNS = settings.isVisible(.flowDNS)
         updateSamplingFlags()
+        monitor.onFlows = { [weak self] snap in
+            guard let self, self.netVisible else { return }
+            self.netView?.update(snap, network: self.monitor.latest.network, dns: self.monitor.flowResolver,
+                                 loopback: self.settings.isVisible(.flowLoopback),
+                                 brightness: CGFloat(self.settings.brightness))
+        }
+        // Every switch (menu or settings window) lands here.
+        lastHidden = settings.hidden
+        settings.$hidden.dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.settingsChanged() }.store(in: &observers)
+        settings.$interval.dropFirst().removeDuplicates().receive(on: DispatchQueue.main)
+            .sink { [weak self] v in self?.monitor.setInterval(v) }.store(in: &observers)
         monitor.onRefresh = { [weak self] state in
             guard let self else { return }
             self.alerts.evaluate(state)
@@ -107,6 +129,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         placeStages()
     }
 
+    private func settingsChanged() {
+        let changed = lastHidden.symmetricDifference(settings.hidden)
+        lastHidden = settings.hidden
+        contentHeight = 0
+        if changed.contains(Settings.Section.alerts.rawValue) {
+            alerts.enabled = settings.isVisible(.alerts)
+            if alerts.enabled { alerts.requestPermission() }
+        }
+        monitor.flowDNS = settings.isVisible(.flowDNS)
+        applyStageSettings()
+    }
+
     // MARK: Center stages (CPU above, GPU below)
 
     private func applyStageSettings() {
@@ -135,6 +169,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             metalWindow?.orderOut(nil)
             metalVisible = false
         }
+        if settings.isVisible(.netFlows) {
+            let parts = NetStageView.Parts(diagram: settings.isVisible(.flowDiagram),
+                                           connections: settings.isVisible(.flowConnections),
+                                           listening: settings.isVisible(.flowListening))
+            if netWindow == nil {
+                let w = DesktopWindow()
+                let v = NetStageView(parts: parts)
+                w.contentView = v
+                netWindow = w; netView = v
+            } else {
+                netView?.configure(parts)
+            }
+            netWindow?.orderFrontRegardless()
+        } else {
+            netWindow?.orderOut(nil)
+            netVisible = false
+        }
         placeStages()
         updateSamplingFlags()
     }
@@ -143,16 +194,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func placeStages() {
         guard let screen = NSScreen.screens.first else { return }
         let vf = screen.visibleFrame
-        let gap: CGFloat = 40
-        var stack: [(DesktopWindow, CGSize)] = []
-        if settings.isVisible(.cpuStage), let w = cpuWindow { stack.append((w, CPUStageView.size)) }
-        if settings.isVisible(.metal), let w = metalWindow { stack.append((w, MetalStageView.size)) }
-        let total = stack.reduce(0) { $0 + $1.1.height } + gap * CGFloat(max(stack.count - 1, 0))
-        var top = (vf.midY + total / 2).rounded()
-        for (w, size) in stack {
-            w.setFrame(NSRect(x: (vf.midX - size.width / 2).rounded(), y: top - size.height,
+
+        // Right panel: top-right, mirroring the widget's margins.
+        var right = vf.maxX - 16
+        if settings.isVisible(.netFlows), let w = netWindow, let v = netView {
+            let size = CGSize(width: NetStageView.width, height: NetStageView.height(v.parts))
+            let x = vf.maxX - WidgetLayout.left - size.width
+            w.setFrame(NSRect(x: x, y: vf.maxY - WidgetLayout.top - size.height,
                               width: size.width, height: size.height), display: true)
-            top -= size.height + gap
+            right = x - 18
+        }
+        // The center stages sit between the widget and the panel, scaled down if they do not fit.
+        let left = vf.minX + WidgetLayout.left + WidgetLayout.contentWidth + 18
+        let gap: CGFloat = 40
+        var stack: [(DesktopWindow, StageCanvas, CGSize)] = []
+        if settings.isVisible(.cpuStage), let w = cpuWindow, let v = cpuView { stack.append((w, v, CPUStageView.size)) }
+        if settings.isVisible(.metal), let w = metalWindow, let v = metalView { stack.append((w, v, MetalStageView.size)) }
+        let widest = stack.map(\.2.width).max() ?? 1
+        let tallest = stack.reduce(0) { $0 + $1.2.height } + gap * CGFloat(max(stack.count - 1, 0))
+        let scale = min(1, (right - left) / widest, (vf.height - 20) / max(tallest, 1))
+        let midX = (left + right) / 2
+        var top = (vf.midY + tallest * scale / 2).rounded()
+        for (w, v, size) in stack {
+            let s = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+            v.setScale(scale)
+            w.setFrame(NSRect(x: (midX - s.width / 2).rounded(), y: top - s.height,
+                              width: s.width, height: s.height), display: true)
+            top -= s.height + gap * scale
         }
     }
 
@@ -160,6 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateSamplingFlags() {
         monitor.sampleMetal = metalVisible
         monitor.sampleCPU = cpuVisible
+        monitor.sampleFlows = netVisible
         // Alerts need the process list too (runaway processes); hidden, it is sampled every 10 s.
         monitor.sampleProcesses = settings.isVisible(.processes) || cpuVisible || settings.isVisible(.alerts)
     }
@@ -211,6 +280,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     cpuView?.update(soc: monitor.sampleCPUNow(), processes: st.processes, load: st.load,
                                     thermal: st.thermal, brightness: b)
                 }
+            }
+        }
+        if let w = netWindow, settings.isVisible(.netFlows) {
+            let visible = !covered(quartz(w.frame))
+            if visible != netVisible {
+                netVisible = visible
+                netView?.setActive(visible)
+                updateSamplingFlags()
             }
         }
         if let w = metalWindow, settings.isVisible(.metal) {
@@ -269,6 +346,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let history = NSMenuItem(title: "Istorija…", action: #selector(showHistory), keyEquivalent: "h")
         history.target = self
         menu.addItem(history)
+        let prefs = NSMenuItem(title: "Podešavanja…", action: #selector(showPrefs), keyEquivalent: ",")
+        prefs.target = self
+        menu.addItem(prefs)
         menu.addItem(.separator())
 
         let title = NSMenuItem(title: "Prikaz", action: nil, keyEquivalent: "")
@@ -325,24 +405,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleSection(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let s = Settings.Section(rawValue: raw) else { return }
-        settings.toggle(s)
-        contentHeight = 0
-        if s == .metal || s == .cpuStage { applyStageSettings() }
-        if s == .alerts {
-            alerts.enabled = settings.isVisible(.alerts)
-            if alerts.enabled { alerts.requestPermission() }
-        }
-        updateSamplingFlags()
+        settings.toggle(s)          // settingsChanged() applies it
     }
 
     @objc private func sendTestAlert() { alerts.sendTest() }
 
     @objc private func showHistory() { historyWindow.show() }
 
+    @objc private func showPrefs() { prefsWindow.show() }
+
     @objc private func setInterval(_ sender: NSMenuItem) {
         guard let v = sender.representedObject as? Double else { return }
         settings.interval = v
-        monitor.setInterval(v)
     }
 
     @objc private func setBrightness(_ sender: NSMenuItem) {
@@ -436,6 +510,25 @@ struct ExileWidgetMain {
             _ = n.sample(top: 10)
             Thread.sleep(forTimeInterval: 2)
             for e in n.sample(top: 10) { print(String(format: "%-28@ ↓ %@  ↑ %@", e.name as NSString, Fmt.rate(e.inPerSec), Fmt.rate(e.outPerSec))) }
+            exit(0)
+        }
+
+        // `ExileWidget --flow-dump`: connections and listening ports over 2 s.
+        if args.contains("--flow-dump") {
+            let s = NetFlowSampler()
+            _ = s.sample()
+            Thread.sleep(forTimeInterval: 2)
+            guard let f = s.sample() else { print("nettop failed"); exit(1) }
+            for c in f.connections { if let r = c.remoteAddr { _ = s.dns.name(r) } }
+            Thread.sleep(forTimeInterval: 1.5)     // let reverse DNS answer
+            print("sockets \(f.sockets)  established \(f.established)  vpn \(f.vpn ?? "-")  ifaces \(f.interfaces)")
+            for c in f.connections.prefix(25) {
+                let host = c.remoteAddr.map { s.dns.name($0) ?? $0 } ?? "*"
+                print(String(format: "%-26@ %@ %@ %@:%@  %@  ↓ %@  ↑ %@", c.app as NSString, c.proto, c.iface, host,
+                             Services.label(c.servicePort, proto: c.proto), c.state, Fmt.rate(c.inRate), Fmt.rate(c.outRate)))
+            }
+            print("listening:")
+            for l in f.listening { print("  \(l.proto) \(l.port) \(Services.name(l.port, proto: l.proto))  \(l.app) (\(l.pid))  \(l.exposed ? "SVE MREŽE" : "lokalno")") }
             exit(0)
         }
 

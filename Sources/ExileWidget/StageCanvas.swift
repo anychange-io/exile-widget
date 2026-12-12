@@ -36,6 +36,16 @@ class StageCanvas: NSView {
     /// Subclasses create their layers here (called once, with the backing scale known).
     func build() {}
 
+    /// Draw everything at `s` × its size (the window is resized by the caller). Used when the
+    /// space between the left widget and the right panel is narrower than the stage.
+    func setScale(_ s: CGFloat) {
+        let size = root.bounds.size
+        root.anchorPoint = .zero
+        root.position = .zero
+        root.bounds = CGRect(origin: .zero, size: size)
+        root.setAffineTransform(CGAffineTransform(scaleX: s, y: s))
+    }
+
     func white(_ a: CGFloat) -> CGColor { CGColor(gray: 1, alpha: a * brightness) }
 
     func text(at frame: CGRect, size: CGFloat = 12, weight: NSFont.Weight = .regular,
@@ -59,11 +69,11 @@ class StageCanvas: NSView {
     }
 
     func set(_ t: CATextLayer, _ s: String, size: CGFloat, weight: NSFont.Weight = .regular,
-                     alpha: CGFloat, kern: CGFloat = 0) {
+                     alpha: CGFloat, kern: CGFloat = 0, color: NSColor? = nil) {
         let font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
         let attrs: [NSAttributedString.Key: Any] = [
             .font: font,
-            .foregroundColor: NSColor(white: 1, alpha: alpha * brightness),
+            .foregroundColor: (color ?? .white).withAlphaComponent(alpha * brightness),
             .kern: kern,
         ]
         // CATextLayer draws nothing at all when an attributed string overflows, whatever the

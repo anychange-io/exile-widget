@@ -79,6 +79,15 @@ final class Monitor: ObservableObject {
     private let netSampler = NetworkSampler()
     private let procSampler = ProcessSampler()
     private let netProcSampler = NetProcessSampler()
+    private let flowSampler = NetFlowSampler()
+    private let flowQueue = DispatchQueue(label: "exile.flows", qos: .utility)
+    private var flowBusy = false
+    /// Sample per-connection traffic (the right panel is visible).
+    var sampleFlows = false
+    var flowDNS = true { didSet { flowSampler.dns.enabled = flowDNS } }
+    var flowResolver: ReverseDNS { flowSampler.dns }
+    /// Called on the main thread with each new connection snapshot.
+    var onFlows: ((NetFlowSnapshot?) -> Void)?
     let metalSampler = MetalSampler()
     private let cpuSocSampler = CPUSocSampler()
     private let thermalSampler = ThermalSampler()
@@ -177,6 +186,19 @@ final class Monitor: ObservableObject {
             state.thermal = thermalSampler.sample()
         }
 
+        if sampleFlows && !flowBusy {
+            flowBusy = true
+            let sampler = flowSampler
+            flowQueue.async { [weak self] in
+                let snap = sampler.sample()
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.flowBusy = false
+                    self.onFlows?(snap)
+                }
+            }
+        }
+
         if sampleMetal { state.metal = metalSampler.sample() }
         if sampleCPU { state.cpuSoc = cpuSocSampler.sample() }
 
@@ -190,7 +212,7 @@ final class Monitor: ObservableObject {
 @MainActor
 final class Settings: ObservableObject {
     enum Section: String, CaseIterable, Identifiable {
-        case header, cpu, gpu, memory, disk, network, power, processes, cpuStage, metal, alerts
+        case header, cpu, gpu, memory, disk, network, power, processes, cpuStage, metal, netFlows, alerts
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -204,9 +226,70 @@ final class Settings: ObservableObject {
             case .processes: return "Procesi"
             case .cpuStage: return "CPU animacija (centar)"
             case .metal: return "Metal animacija (centar)"
-            case .alerts: return "Upozorenja (obaveštenja)"
+            case .netFlows: return "Mrežni tokovi (desno)"
+            case .alerts: return "Upozorenja"
             }
         }
+        var items: [Item] { Item.allCases.filter { $0.section == self } }
+    }
+
+    /// Finer switches inside a section. Stored in the same `hidden` set as the sections.
+    enum Item: String, CaseIterable, Identifiable {
+        case headerSystem, headerThermal
+        case cpuCores, cpuGraph
+        case gpuGraph
+        case memoryBar, memoryDetail
+        case diskBar, diskIO
+        case netApps, netGraph
+        case powerBar
+        case procTopCPU, procTopMemory
+        case flowDiagram, flowConnections, flowListening, flowLoopback, flowDNS
+        case alertRunaway, alertMemory, alertDisk, alertThermal, alertNotify
+        var id: String { rawValue }
+        var section: Section {
+            switch self {
+            case .headerSystem, .headerThermal: return .header
+            case .cpuCores, .cpuGraph: return .cpu
+            case .gpuGraph: return .gpu
+            case .memoryBar, .memoryDetail: return .memory
+            case .diskBar, .diskIO: return .disk
+            case .netApps, .netGraph: return .network
+            case .powerBar: return .power
+            case .procTopCPU, .procTopMemory: return .processes
+            case .flowDiagram, .flowConnections, .flowListening, .flowLoopback, .flowDNS: return .netFlows
+            case .alertRunaway, .alertMemory, .alertDisk, .alertThermal, .alertNotify: return .alerts
+            }
+        }
+        var title: String {
+            switch self {
+            case .headerSystem: return "čip, uptime, load"
+            case .headerThermal: return "temperatura i ventilator"
+            case .cpuCores: return "jezgra (P i E)"
+            case .cpuGraph: return "grafik 60 s"
+            case .gpuGraph: return "grafik 60 s"
+            case .memoryBar: return "traka"
+            case .memoryDetail: return "app, wired, compressed, keš, swap"
+            case .diskBar: return "traka popunjenosti"
+            case .diskIO: return "čitanje i pisanje"
+            case .netApps: return "aplikacije koje koriste mrežu"
+            case .netGraph: return "grafik 60 s"
+            case .powerBar: return "traka baterije"
+            case .procTopCPU: return "najviše CPU-a"
+            case .procTopMemory: return "najviše memorije"
+            case .flowDiagram: return "dijagram proces ↔ port"
+            case .flowConnections: return "aktivne veze"
+            case .flowListening: return "otvoreni portovi na ovom Mac-u"
+            case .flowLoopback: return "lokalni saobraćaj (loopback)"
+            case .flowDNS: return "imena servera (reverse DNS)"
+            case .alertRunaway: return "proces iznad 100% CPU-a 10 min"
+            case .alertMemory: return "kritičan pritisak memorije"
+            case .alertDisk: return "skoro pun disk"
+            case .alertThermal: return "usporavanje zbog toplote"
+            case .alertNotify: return "i kao obaveštenje sistema"
+            }
+        }
+        /// Off until switched on.
+        var defaultOff: Bool { self == .flowLoopback }
     }
 
     @Published var hidden: Set<String> {
@@ -220,7 +303,12 @@ final class Settings: ObservableObject {
     }
 
     init() {
-        hidden = Set(UserDefaults.standard.stringArray(forKey: "hiddenSections") ?? [])
+        var h = Set(UserDefaults.standard.stringArray(forKey: "hiddenSections") ?? [])
+        // Switches that start off: stored once as hidden, after that the user decides.
+        let seeded = Set(UserDefaults.standard.stringArray(forKey: "seededDefaults") ?? [])
+        for item in Item.allCases where item.defaultOff && !seeded.contains(item.rawValue) { h.insert(item.rawValue) }
+        UserDefaults.standard.set(Item.allCases.filter(\.defaultOff).map(\.rawValue), forKey: "seededDefaults")
+        hidden = h
         let b = UserDefaults.standard.double(forKey: "brightness")
         brightness = b == 0 ? 1.0 : b
         let i = UserDefaults.standard.double(forKey: "interval")
@@ -229,7 +317,13 @@ final class Settings: ObservableObject {
 
     func isVisible(_ s: Section) -> Bool { !hidden.contains(s.rawValue) }
 
-    func toggle(_ s: Section) {
-        if hidden.contains(s.rawValue) { hidden.remove(s.rawValue) } else { hidden.insert(s.rawValue) }
+    /// An item counts only when its section is on too.
+    func isVisible(_ i: Item) -> Bool { isVisible(i.section) && !hidden.contains(i.rawValue) }
+    func isChecked(_ i: Item) -> Bool { !hidden.contains(i.rawValue) }
+
+    func toggle(_ s: Section) { set(s.rawValue, !isVisible(s)) }
+
+    func set(_ key: String, _ on: Bool) {
+        if on { hidden.remove(key) } else { hidden.insert(key) }
     }
 }
