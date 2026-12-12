@@ -407,6 +407,15 @@ struct ExileWidgetMain {
             exit(0)
         }
 
+        // `ExileWidget --net-dump`: which apps used the network over 2 s.
+        if args.contains("--net-dump") {
+            let n = NetProcessSampler()
+            _ = n.sample(top: 10)
+            Thread.sleep(forTimeInterval: 2)
+            for e in n.sample(top: 10) { print(String(format: "%-28@ ↓ %@  ↑ %@", e.name as NSString, Fmt.rate(e.inPerSec), Fmt.rate(e.outPerSec))) }
+            exit(0)
+        }
+
         // `ExileWidget --thermal-dump`: temperatures and fans from the SMC.
         if args.contains("--thermal-dump") {
             let t = ThermalSampler()

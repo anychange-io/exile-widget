@@ -78,6 +78,7 @@ final class Monitor: ObservableObject {
     private let diskSampler = DiskSampler()
     private let netSampler = NetworkSampler()
     private let procSampler = ProcessSampler()
+    private let netProcSampler = NetProcessSampler()
     let metalSampler = MetalSampler()
     private let cpuSocSampler = CPUSocSampler()
     private let thermalSampler = ThermalSampler()
@@ -151,9 +152,10 @@ final class Monitor: ObservableObject {
         if sampleProcesses && now - lastProcessSample >= processEvery && !procBusy {
             procBusy = true
             lastProcessSample = now
-            let sampler = procSampler
+            let sampler = procSampler, netSampler = netProcSampler
             procQueue.async { [weak self] in
-                let snapshot = sampler.sample()
+                var snapshot = sampler.sample()
+                snapshot?.network = netSampler.sample()
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.procBusy = false

@@ -22,6 +22,7 @@ struct ProcessSnapshot {
     var count: Int
     var topCPU: [ProcEntry]
     var topMemory: [AppMemoryEntry]
+    var network: [NetAppEntry] = []
 }
 
 /// Every process on the machine, system daemons included.
@@ -35,7 +36,7 @@ final class ProcessSampler: @unchecked Sendable {
     private let myUID = getuid()
     private var names = ProcessNames()
 
-    func sample(topCPU: Int = 5, topMemory: Int = 4) -> ProcessSnapshot? {
+    func sample(topCPU: Int = 4, topMemory: Int = 3) -> ProcessSnapshot? {
         guard let rows = Self.runPS() else { return nil }
         let now = ProcessInfo.processInfo.systemUptime
         let dt = lastTime.map { now - $0 } ?? 0

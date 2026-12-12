@@ -401,6 +401,21 @@ struct NetworkSection: View {
                 let scale = max(
                     (monitor.netInHistory.values + monitor.netOutHistory.values).max() ?? 0,
                     64_000)
+                if let apps = monitor.processes?.network, !apps.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(apps) { app in
+                            HStack(spacing: 6) {
+                                Text(app.name).lineLimit(1).truncationMode(.middle).foregroundStyle(p.secondary)
+                                Spacer(minLength: 4)
+                                Text("↓ " + Fmt.rate(app.inPerSec)).foregroundStyle(p.label)
+                                    .frame(width: 76, alignment: .trailing)
+                                Text("↑ " + Fmt.rate(app.outPerSec)).foregroundStyle(p.label)
+                                    .frame(width: 70, alignment: .trailing)
+                            }
+                            .font(smallFont)
+                        }
+                    }
+                }
                 VStack(spacing: 1) {
                     Sparkline(values: monitor.netInHistory.values, capacity: monitor.netInHistory.capacity,
                               maxValue: scale, p: p)
@@ -547,7 +562,7 @@ struct WidgetRoot: View {
 
     var body: some View {
         let p = Palette(brightness: settings.brightness)
-        VStack(alignment: .leading, spacing: 19) {
+        VStack(alignment: .leading, spacing: 17) {
             AlertLines(alerts: alerts, p: p)
             if settings.isVisible(.header) { HeaderSection(monitor: monitor, p: p) }
             if settings.isVisible(.cpu) { CPUSection(monitor: monitor, p: p) }
