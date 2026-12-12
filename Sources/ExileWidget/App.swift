@@ -27,9 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let monitor = Monitor()
     private let settings = Settings()
     private var window: DesktopWindow!
-    private var stageWindow: DesktopWindow?
-    private var stage: MetalStageView?
-    private var stageVisible = false
+    // Center-of-desktop animations, stacked CPU above GPU.
+    private var cpuWindow: DesktopWindow?, cpuView: CPUStageView?, cpuVisible = false
+    private var metalWindow: DesktopWindow?, metalView: MetalStageView?, metalVisible = false
     private var statusItem: NSStatusItem!
     private var contentHeight: CGFloat = 0
     private var coverageTicks = 0
@@ -49,12 +49,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
 
         setUpStatusItem()
-        monitor.sampleProcesses = settings.isVisible(.processes)
+        updateSamplingFlags()
         monitor.onRefresh = { [weak self] state in
-            guard let self, self.stageVisible, let stage = self.stage else { return }
-            stage.update(state.metal, brightness: CGFloat(self.settings.brightness))
+            guard let self else { return }
+            let b = CGFloat(self.settings.brightness)
+            if self.metalVisible { self.metalView?.update(state.metal, brightness: b) }
+            if self.cpuVisible {
+                self.cpuView?.update(soc: state.cpuSoc, processes: state.processes, load: state.load, brightness: b)
+            }
         }
-        applyStageSetting()
+        applyStageSettings()
         monitor.start(interval: settings.interval)
 
         // Twice a second is cheap (one window-list call) and makes the widget come alive
@@ -79,37 +83,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func screensChanged() {
         place()
-        placeStage()
+        placeStages()
     }
 
-    // MARK: Metal stage (center of the desktop)
+    // MARK: Center stages (CPU above, GPU below)
 
-    private func applyStageSetting() {
-        let on = settings.isVisible(.metal)
-        if !on { monitor.sampleMetal = false }
-        if on {
-            if stageWindow == nil {
+    private func applyStageSettings() {
+        if settings.isVisible(.cpuStage) {
+            if cpuWindow == nil {
                 let w = DesktopWindow()
-                let view = MetalStageView(frame: CGRect(origin: .zero, size: MetalStageView.size),
-                                          cores: monitor.metalSampler.cores,
-                                          states: monitor.metalSampler.stateCount)
-                w.contentView = view
-                stageWindow = w
-                stage = view
+                let v = CPUStageView(performanceCores: SystemInfo.performanceCores,
+                                     efficiencyCores: SystemInfo.efficiencyCores)
+                w.contentView = v
+                cpuWindow = w; cpuView = v
             }
-            placeStage()
-            stageWindow?.orderFrontRegardless()
+            cpuWindow?.orderFrontRegardless()
         } else {
-            stageWindow?.orderOut(nil)
-            stageVisible = false
+            cpuWindow?.orderOut(nil)
+            cpuVisible = false
+        }
+        if settings.isVisible(.metal) {
+            if metalWindow == nil {
+                let w = DesktopWindow()
+                let v = MetalStageView(cores: monitor.metalSampler.cores, states: monitor.metalSampler.stateCount)
+                w.contentView = v
+                metalWindow = w; metalView = v
+            }
+            metalWindow?.orderFrontRegardless()
+        } else {
+            metalWindow?.orderOut(nil)
+            metalVisible = false
+        }
+        placeStages()
+        updateSamplingFlags()
+    }
+
+    /// Stacks the enabled stages around the vertical center of the primary display.
+    private func placeStages() {
+        guard let screen = NSScreen.screens.first else { return }
+        let vf = screen.visibleFrame
+        let gap: CGFloat = 40
+        var stack: [(DesktopWindow, CGSize)] = []
+        if settings.isVisible(.cpuStage), let w = cpuWindow { stack.append((w, CPUStageView.size)) }
+        if settings.isVisible(.metal), let w = metalWindow { stack.append((w, MetalStageView.size)) }
+        let total = stack.reduce(0) { $0 + $1.1.height } + gap * CGFloat(max(stack.count - 1, 0))
+        var top = (vf.midY + total / 2).rounded()
+        for (w, size) in stack {
+            w.setFrame(NSRect(x: (vf.midX - size.width / 2).rounded(), y: top - size.height,
+                              width: size.width, height: size.height), display: true)
+            top -= size.height + gap
         }
     }
 
-    private func placeStage() {
-        guard let w = stageWindow, let screen = NSScreen.screens.first else { return }
-        let vf = screen.visibleFrame, size = MetalStageView.size
-        w.setFrame(NSRect(x: (vf.midX - size.width / 2).rounded(), y: (vf.midY - size.height / 2).rounded(),
-                          width: size.width, height: size.height), display: true)
+    /// Sample only what someone can see.
+    private func updateSamplingFlags() {
+        monitor.sampleMetal = metalVisible
+        monitor.sampleCPU = cpuVisible
+        monitor.sampleProcesses = settings.isVisible(.processes) || cpuVisible
     }
 
     /// NSWindow.occlusionState is always .visible for desktop-level windows, so coverage is
@@ -146,17 +176,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let widgetTarget = quartz(window.frame, height: min(window.frame.height, contentHeight))
         monitor.isVisible = !covered(widgetTarget)
 
-        if let w = stageWindow, settings.isVisible(.metal) {
+        let b = CGFloat(settings.brightness)
+        if let w = cpuWindow, settings.isVisible(.cpuStage) {
             let visible = !covered(quartz(w.frame))
-            if visible != stageVisible {
-                stageVisible = visible
-                stage?.setActive(visible)
-                monitor.sampleMetal = visible     // no GPU polling while nobody can see it
-                if visible { stage?.update(monitor.sampleMetalNow(), brightness: CGFloat(settings.brightness)) }
+            if visible != cpuVisible {
+                cpuVisible = visible
+                cpuView?.setActive(visible)
+                updateSamplingFlags()
+                if visible {
+                    let st = monitor.latest
+                    cpuView?.update(soc: monitor.sampleCPUNow(), processes: st.processes, load: st.load, brightness: b)
+                }
+            }
+        }
+        if let w = metalWindow, settings.isVisible(.metal) {
+            let visible = !covered(quartz(w.frame))
+            if visible != metalVisible {
+                metalVisible = visible
+                metalView?.setActive(visible)
+                updateSamplingFlags()       // no GPU polling while nobody can see it
+                if visible { metalView?.update(monitor.sampleMetalNow(), brightness: b) }
             }
         }
         if debug {
-            FileHandle.standardError.write(Data("widget visible \(monitor.isVisible) stage visible \(stageVisible)\n".utf8))
+            FileHandle.standardError.write(Data("widget \(monitor.isVisible) cpu \(cpuVisible) metal \(metalVisible)\n".utf8))
         }
     }
 
@@ -250,8 +293,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let raw = sender.representedObject as? String, let s = Settings.Section(rawValue: raw) else { return }
         settings.toggle(s)
         contentHeight = 0
-        if s == .metal { applyStageSetting() }
-        monitor.sampleProcesses = settings.isVisible(.processes)
+        if s == .metal || s == .cpuStage { applyStageSettings() }
+        updateSamplingFlags()
     }
 
     @objc private func setInterval(_ sender: NSMenuItem) {
@@ -321,6 +364,26 @@ struct ExileWidgetMain {
             print(String(format: "power W  gpu %.3f  cpu %.3f  ane %.3f  dram %.3f",
                          m.gpuWatts ?? -1, m.cpuWatts ?? -1, m.aneWatts ?? -1, m.dramWatts ?? -1))
             for c in m.clients.prefix(8) { print(String(format: "  %5.1f%%  %@", c.share * 100, c.name)) }
+            exit(0)
+        }
+
+        // `ExileWidget --cpu-dump`: per-core CPU activity, frequency and power over 2 s.
+        if args.contains("--cpu-dump") {
+            let sampler = CPUSocSampler()
+            _ = sampler.sample()
+            Thread.sleep(forTimeInterval: 2)
+            guard let c = sampler.sample() else { print("IOReport unavailable"); exit(1) }
+            for core in c.cores {
+                print(String(format: "%@%d  active %5.1f%%  %@  %@", String(core.cluster), core.index, core.active * 100,
+                             core.mhz.map { String(format: "%4.0f MHz", $0) } ?? "   – MHz",
+                             core.watts.map { String(format: "%.3f W", $0) } ?? "–"))
+            }
+            for cl in c.clusters {
+                print(String(format: "%@-cluster  active %.1f%%  %@  %@  max %.0f", String(cl.cluster), cl.active * 100,
+                             cl.mhz.map { String(format: "%.0f MHz", $0) } ?? "–",
+                             cl.watts.map { String(format: "%.3f W", $0) } ?? "–", cl.maxMHz ?? 0))
+            }
+            print("CPU", c.cpuWatts.map { String(format: "%.3f W", $0) } ?? "–")
             exit(0)
         }
 

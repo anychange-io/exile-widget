@@ -26,6 +26,7 @@ struct MonitorState {
     var uptime: TimeInterval = 0
     var processes: ProcessSnapshot?
     var metal: MetalSample?
+    var cpuSoc: CPUSocSample?
 
     var cpuHistory = History()
     var gpuHistory = History()
@@ -41,6 +42,13 @@ final class Monitor: ObservableObject {
     /// Always kept current, so the graphs are complete the moment the desktop is revealed.
     private var state = MonitorState()
     var latest: MonitorState { state }
+
+    /// Immediate per-core CPU sample, for the moment the CPU stage becomes visible.
+    func sampleCPUNow() -> CPUSocSample? {
+        let c = cpuSocSampler.sample()
+        state.cpuSoc = c
+        return c
+    }
 
     /// Immediate GPU sample, for the moment the stage becomes visible.
     func sampleMetalNow() -> MetalSample {
@@ -69,6 +77,9 @@ final class Monitor: ObservableObject {
     private let netSampler = NetworkSampler()
     private let procSampler = ProcessSampler()
     let metalSampler = MetalSampler()
+    private let cpuSocSampler = CPUSocSampler()
+    /// Per-core CPU detail for the CPU stage: sampled only while it is visible.
+    var sampleCPU = false
     /// GPU detail for the center stage: sampled only while the stage is on.
     var sampleMetal = false {
         didSet { metalSampler.setPolling(sampleMetal) }
@@ -160,6 +171,7 @@ final class Monitor: ObservableObject {
         }
 
         if sampleMetal { state.metal = metalSampler.sample() }
+        if sampleCPU { state.cpuSoc = cpuSocSampler.sample() }
 
         if isVisible { shown = state }
         onRefresh?(state)
@@ -170,7 +182,7 @@ final class Monitor: ObservableObject {
 @MainActor
 final class Settings: ObservableObject {
     enum Section: String, CaseIterable, Identifiable {
-        case header, cpu, gpu, memory, disk, network, power, processes, metal
+        case header, cpu, gpu, memory, disk, network, power, processes, cpuStage, metal
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -182,6 +194,7 @@ final class Settings: ObservableObject {
             case .network: return "Mreža"
             case .power: return "Napajanje"
             case .processes: return "Procesi"
+            case .cpuStage: return "CPU animacija (centar)"
             case .metal: return "Metal animacija (centar)"
             }
         }

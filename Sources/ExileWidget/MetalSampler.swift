@@ -31,7 +31,7 @@ struct MetalSample {
 
 // MARK: - IOReport (private, but readable without root: the same source macmon and asitop use)
 
-private final class IOReport {
+final class IOReport {
     private typealias CopyChannels = @convention(c) (CFString?, CFString?, UInt64, UInt64, UInt64) -> Unmanaged<CFMutableDictionary>?
     private typealias MergeChannels = @convention(c) (CFMutableDictionary, CFDictionary, CFTypeRef?) -> Void
     private typealias CreateSubscription = @convention(c) (UnsafeRawPointer?, CFMutableDictionary,
@@ -62,10 +62,14 @@ private final class IOReport {
     struct Delta {
         var seconds: Double
         var energyJoules: [String: Double] = [:]        // Energy Model channel → joules
-        var gpuStates: [(name: String, residency: Double)] = []
+        /// State residencies per channel, keyed "subgroup/channel" (e.g. "GPU Performance States/GPUPH").
+        var states: [String: [(name: String, residency: Double)]] = [:]
     }
 
-    init?() {
+    private let subgroup: ChannelString
+
+    /// `groups`: (group, subgroup) pairs to subscribe to, merged into one subscription.
+    init?(_ groups: [(String, String?)]) {
         guard let h = dlopen("/usr/lib/libIOReport.dylib", RTLD_NOW) else { return nil }
         func sym<T>(_ n: String) -> T? { dlsym(h, n).map { unsafeBitCast($0, to: T.self) } }
         guard let copy: CopyChannels = sym("IOReportCopyChannelsInGroup"),
@@ -75,6 +79,7 @@ private final class IOReport {
               let samplesDelta: SamplesDelta = sym("IOReportCreateSamplesDelta"),
               let group: ChannelString = sym("IOReportChannelGetGroup"),
               let name: ChannelString = sym("IOReportChannelGetChannelName"),
+              let subgroup: ChannelString = sym("IOReportChannelGetSubGroup"),
               let unit: ChannelString = sym("IOReportChannelGetUnitLabel"),
               let integer: SimpleInteger = sym("IOReportSimpleGetIntegerValue"),
               let stateCount: StateCount = sym("IOReportStateGetCount"),
@@ -82,12 +87,15 @@ private final class IOReport {
               let stateResidency: StateResidency = sym("IOReportStateGetResidency")
         else { return nil }
 
-        guard let energy = copy("Energy Model" as CFString, nil, 0, 0, 0)?.takeRetainedValue() else { return nil }
-        if let gpu = copy("GPU Stats" as CFString, "GPU Performance States" as CFString, 0, 0, 0)?.takeRetainedValue() {
-            merge(energy, gpu, nil)
+        var merged: CFMutableDictionary?
+        for (g, sg) in groups {
+            guard let ch = copy(g as CFString, sg as CFString?, 0, 0, 0)?.takeRetainedValue() else { continue }
+            if let merged { merge(merged, ch, nil) } else { merged = ch }
         }
+        guard let merged else { return nil }
         var subscribed: Unmanaged<CFMutableDictionary>?
-        guard let sub = subscribe(nil, energy, &subscribed, 0, nil), let subscribed else { return nil }
+        guard let sub = subscribe(nil, merged, &subscribed, 0, nil), let subscribed else { return nil }
+        self.subgroup = subgroup
 
         self.subscription = sub
         self.channels = subscribed.takeRetainedValue()
@@ -125,11 +133,16 @@ private final class IOReport {
                 default: continue
                 }
                 out.energyJoules[n, default: 0] += Double(integer(ch, 0)) * scale
-            } else if g == "GPU Stats", n == "GPUPH" {
-                for i in 0..<stateCount(ch) {
+            } else {
+                let count = stateCount(ch)
+                guard count > 0 else { continue }
+                let sg = subgroup(ch)?.takeUnretainedValue() as String? ?? ""
+                var list: [(String, Double)] = []
+                for i in 0..<count {
                     let sn = stateName(ch, i)?.takeUnretainedValue() as String? ?? ""
-                    out.gpuStates.append((sn, Double(stateResidency(ch, i))))
+                    list.append((sn, Double(stateResidency(ch, i))))
                 }
+                out.states["\(sg)/\(n)"] = list
             }
         }
         return out
@@ -139,8 +152,8 @@ private final class IOReport {
 // MARK: - Sampler
 
 final class MetalSampler {
-    private let report = IOReport()
-    private let frequencies: [Double] = MetalSampler.gpuFrequencyTable()   // MHz, index 0 = OFF
+    private let report = IOReport([("Energy Model", nil), ("GPU Stats", "GPU Performance States")])
+    private let frequencies: [Double] = PMGR.table("voltage-states9")   // MHz, index 0 = OFF
     private var lastGPUTime: [Int32: UInt64] = [:]
     private var lastTime: TimeInterval?
     private var names = ProcessNames()
@@ -269,7 +282,8 @@ final class MetalSampler {
             s.dramWatts = watts(["DRAM"])
 
             // GPUPH: OFF, P1…Pn. Frequencies come from the pmgr table (index 0 = OFF).
-            let active = d.gpuStates.filter { $0.name != "OFF" && $0.name != "IDLE" && $0.name != "DOWN" }
+            let gpuStates = d.states["GPU Performance States/GPUPH"] ?? []
+            let active = gpuStates.filter { $0.name != "OFF" && $0.name != "IDLE" && $0.name != "DOWN" }
             let activeTotal = active.reduce(0) { $0 + $1.residency }
             let usable = min(active.count, max(frequencies.count - 1, 0))
             if activeTotal > 0, usable > 0 {
@@ -314,29 +328,6 @@ final class MetalSampler {
         return s == 0 ? nil : s
     }
 
-    /// GPU DVFS table from the power manager: pairs of (Hz, mV) little-endian UInt32.
-    /// "voltage-states9" is the GPU on M1–M3.
-    private static func gpuFrequencyTable() -> [Double] {
-        var iterator: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceNameMatching("pmgr"), &iterator) == KERN_SUCCESS
-        else { return [] }
-        defer { IOObjectRelease(iterator) }
-        while true {
-            let entry = IOIteratorNext(iterator)
-            if entry == 0 { break }
-            defer { IOObjectRelease(entry) }
-            guard let data = IORegistryEntryCreateCFProperty(entry, "voltage-states9" as CFString, kCFAllocatorDefault, 0)?
-                .takeRetainedValue() as? Data, data.count >= 8 else { continue }
-            var mhz: [Double] = []
-            data.withUnsafeBytes { raw in
-                for off in stride(from: 0, to: data.count - 7, by: 8) {
-                    mhz.append(Double(raw.loadUnaligned(fromByteOffset: off, as: UInt32.self).littleEndian) / 1e6)
-                }
-            }
-            return mhz
-        }
-        return []
-    }
 }
 
 // MARK: - Process names (shared logic)
