@@ -82,6 +82,7 @@ final class Monitor: ObservableObject {
     let metalSampler = MetalSampler()
     private let cpuSocSampler = CPUSocSampler()
     private let thermalSampler = ThermalSampler()
+    let history = HistoryStore()
     /// Per-core CPU detail for the CPU stage: sampled only while it is visible.
     var sampleCPU = false
     /// GPU detail for the center stage: sampled only while the stage is on.
@@ -180,6 +181,7 @@ final class Monitor: ObservableObject {
         if sampleCPU { state.cpuSoc = cpuSocSampler.sample() }
 
         if isVisible { shown = state }
+        history.record(state)
         onRefresh?(state)
     }
 }

@@ -388,6 +388,7 @@ struct DiskSection: View {
 
 struct NetworkSection: View {
     @ObservedObject var monitor: Monitor
+    @EnvironmentObject var interaction: Interaction
     let p: Palette
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -413,6 +414,7 @@ struct NetworkSection: View {
                                     .frame(width: 70, alignment: .trailing)
                             }
                             .font(smallFont)
+                            .optionClick { interaction.appMenu(app.name) }
                         }
                     }
                 }
@@ -468,6 +470,7 @@ struct PowerSection: View {
 
 struct ProcessSection: View {
     @ObservedObject var monitor: Monitor
+    @EnvironmentObject var interaction: Interaction
     let p: Palette
 
     private let cpuWidth: CGFloat = 44
@@ -506,6 +509,7 @@ struct ProcessSection: View {
                                 .frame(width: memWidth, alignment: .trailing)
                         }
                         .font(smallFont)
+                        .optionClick { interaction.processMenu(proc) }
                     }
                 }
             }
@@ -527,6 +531,7 @@ struct ProcessSection: View {
                                 .frame(width: memWidth, alignment: .trailing)
                         }
                         .font(smallFont)
+                        .optionClick { interaction.appMenu(app.name) }
                     }
                 }
             }
@@ -559,16 +564,25 @@ struct WidgetRoot: View {
     @ObservedObject var monitor: Monitor
     @ObservedObject var settings: Settings
     let alerts: AlertCenter
+    @EnvironmentObject var interaction: Interaction
 
     var body: some View {
         let p = Palette(brightness: settings.brightness)
         VStack(alignment: .leading, spacing: 17) {
             AlertLines(alerts: alerts, p: p)
-            if settings.isVisible(.header) { HeaderSection(monitor: monitor, p: p) }
+            if interaction.active {
+                Text("⌥  klik na proces, aplikaciju, disk ili zaglavlje")
+                    .font(smallFont).foregroundStyle(p.secondary)
+            }
+            if settings.isVisible(.header) {
+                HeaderSection(monitor: monitor, p: p).optionClick { interaction.headerMenu() }
+            }
             if settings.isVisible(.cpu) { CPUSection(monitor: monitor, p: p) }
             if settings.isVisible(.gpu) { GPUSection(monitor: monitor, p: p) }
             if settings.isVisible(.memory) { MemorySection(monitor: monitor, p: p) }
-            if settings.isVisible(.disk) { DiskSection(monitor: monitor, p: p) }
+            if settings.isVisible(.disk) {
+                DiskSection(monitor: monitor, p: p).optionClick { interaction.diskMenu() }
+            }
             if settings.isVisible(.network) { NetworkSection(monitor: monitor, p: p) }
             if settings.isVisible(.power) { PowerSection(monitor: monitor, p: p) }
             if settings.isVisible(.processes) { ProcessSection(monitor: monitor, p: p) }

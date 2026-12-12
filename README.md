@@ -56,6 +56,23 @@ Remove: `~/exile-widget/install.sh --uninstall`
 The pulse icon in the menu bar shows and hides sections and sets the refresh interval, the brightness (100–40%)
 and start at login.
 
+**Hold ⌥ (Option)** and the widget takes clicks; let go and it is wallpaper again:
+
+- a process: show in Finder, copy path or PID, quit (SIGTERM) or kill (SIGKILL), both after a confirmation
+- an app (memory or network rows): bring it forward, show in Finder, quit it
+- disk: largest folders in your home folder (`du -x -d 2`, two levels), storage settings
+- header: history, Activity Monitor
+
+The modifier is polled, not watched with an event tap, so no Accessibility permission is needed.
+
+**History** (menu: *Istorija…*, ⌘H): one row every 30 s in
+`~/Library/Application Support/Exile Widget/history.sqlite`, kept for 7 days. Charts for 1 h / 6 h / 24 h / 7 days
+(CPU, GPU, memory and swap, CPU temperature, network, disk, power) and the processes that were on top the longest.
+
+**Alerts** appear as red lines at the top of the widget and as notifications (allow them in System Settings →
+Notifications → Exile Widget): a process above 100% CPU for 10 minutes, critical memory pressure, almost no
+disk space, thermal throttling.
+
 From the command line: `~/Applications/Exile\ Widget.app/Contents/MacOS/ExileWidget --login on|off|status`
 
 ## Development

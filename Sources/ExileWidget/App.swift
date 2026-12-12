@@ -28,6 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let monitor = Monitor()
     private let settings = Settings()
     private let alerts = AlertCenter()
+    private lazy var historyWindow = HistoryWindowController(store: monitor.history)
+    private let interaction = Interaction()
+    private lazy var foldersWindow = LargestFoldersWindow()
     private var window: DesktopWindow!
     // Center-of-desktop animations, stacked CPU above GPU.
     private var cpuWindow: DesktopWindow?, cpuView: CPUStageView?, cpuVisible = false
@@ -39,12 +42,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = DesktopWindow()
-        let host = NSHostingView(rootView: WidgetRoot(monitor: monitor, settings: settings, alerts: alerts))
+        let host = ClickThroughHostingView(rootView: WidgetRoot(monitor: monitor, settings: settings, alerts: alerts)
+            .environmentObject(interaction))
         host.wantsLayer = true
         host.layer?.backgroundColor = .clear
         window.contentView = host
         place()
         window.orderFrontRegardless()
+
+        // Hold ⌥: the widget takes clicks. Let go: it is wallpaper again.
+        interaction.onChange = { [weak self] active in self?.window.ignoresMouseEvents = !active }
+        interaction.openHistory = { [weak self] in self?.historyWindow.show() }
+        interaction.showLargestFolders = { [weak self] in self?.foldersWindow.show() }
+        // EXILE_OPEN=history|folders opens that window at launch (diagnostics).
+        switch ProcessInfo.processInfo.environment["EXILE_OPEN"] {
+        case "history": DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.historyWindow.show() }
+        case "folders": DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.foldersWindow.show() }
+        default: break
+        }
 
         NotificationCenter.default.addObserver(
             self, selector: #selector(screensChanged),
@@ -182,6 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if contentHeight == 0 || coverageTicks % 20 == 0 { contentHeight = host.fittingSize.height }
         let widgetTarget = quartz(window.frame, height: min(window.frame.height, contentHeight))
         monitor.isVisible = !covered(widgetTarget)
+        interaction.setPolling(monitor.isVisible)
 
         let b = CGFloat(settings.brightness)
         if let w = cpuWindow, settings.isVisible(.cpuStage) {
@@ -250,6 +266,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
+        let history = NSMenuItem(title: "Istorija…", action: #selector(showHistory), keyEquivalent: "h")
+        history.target = self
+        menu.addItem(history)
+        menu.addItem(.separator())
+
         let title = NSMenuItem(title: "Prikaz", action: nil, keyEquivalent: "")
         title.isEnabled = false
         menu.addItem(title)
@@ -315,6 +336,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func sendTestAlert() { alerts.sendTest() }
+
+    @objc private func showHistory() { historyWindow.show() }
 
     @objc private func setInterval(_ sender: NSMenuItem) {
         guard let v = sender.representedObject as? Double else { return }
