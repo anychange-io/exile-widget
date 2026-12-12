@@ -25,6 +25,7 @@ struct MonitorState {
     var load: (Double, Double, Double) = (0, 0, 0)
     var uptime: TimeInterval = 0
     var processes: ProcessSnapshot?
+    var metal: MetalSample?
 
     var cpuHistory = History()
     var gpuHistory = History()
@@ -39,6 +40,14 @@ final class Monitor: ObservableObject {
     @Published private(set) var shown = MonitorState()
     /// Always kept current, so the graphs are complete the moment the desktop is revealed.
     private var state = MonitorState()
+    var latest: MonitorState { state }
+
+    /// Immediate GPU sample, for the moment the stage becomes visible.
+    func sampleMetalNow() -> MetalSample {
+        let m = metalSampler.sample()
+        state.metal = m
+        return m
+    }
 
     var cpu: CPUSample? { shown.cpu }
     var memory: MemorySample? { shown.memory }
@@ -59,6 +68,13 @@ final class Monitor: ObservableObject {
     private let diskSampler = DiskSampler()
     private let netSampler = NetworkSampler()
     private let procSampler = ProcessSampler()
+    let metalSampler = MetalSampler()
+    /// GPU detail for the center stage: sampled only while the stage is on.
+    var sampleMetal = false {
+        didSet { metalSampler.setPolling(sampleMetal) }
+    }
+    /// Called after every refresh with the complete state (the stage is plain Core Animation, not SwiftUI).
+    var onRefresh: ((MonitorState) -> Void)?
     private let procQueue = DispatchQueue(label: "exile.processes", qos: .utility)
     private var procBusy = false
     private var timer: Timer?
@@ -143,7 +159,10 @@ final class Monitor: ObservableObject {
             state.uptime = SystemInfo.uptime
         }
 
+        if sampleMetal { state.metal = metalSampler.sample() }
+
         if isVisible { shown = state }
+        onRefresh?(state)
     }
 }
 
@@ -151,7 +170,7 @@ final class Monitor: ObservableObject {
 @MainActor
 final class Settings: ObservableObject {
     enum Section: String, CaseIterable, Identifiable {
-        case header, cpu, gpu, memory, disk, network, power, processes
+        case header, cpu, gpu, memory, disk, network, power, processes, metal
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -163,6 +182,7 @@ final class Settings: ObservableObject {
             case .network: return "Mreža"
             case .power: return "Napajanje"
             case .processes: return "Procesi"
+            case .metal: return "Metal animacija (centar)"
             }
         }
     }

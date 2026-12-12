@@ -10,6 +10,27 @@ tagged `root`/`sys`) and the apps holding the most memory, summed with their hel
 Refreshes every 2 s by default (menu: 1 / 2 / 5 s). Costs about 2% of one core while visible and about 0.5%
 while windows cover it, because then it keeps sampling but skips drawing.
 
+## Metal stage (center of the desktop)
+
+A Core Animation view of what the GPU is doing:
+
+- **apps:** which apps are submitting GPU work and what share of GPU time each one gets
+  (`AGXDeviceUserClient` → `AppUsage`, the source behind Activity Monitor's GPU column). Particles flow from
+  each app to the GPU at a rate set by that share.
+- **GPU:** the cores (count from `gpu-core-count`), the tiler and renderer stages, utilisation (averaged at 4 Hz),
+  frequency (residency-weighted average across the P-states) and power (IOReport, no root needed).
+- **unified memory:** GPU-resident and allocated memory, DRAM power, with particle flows to and from the GPU.
+- **frequency strip:** how much time the GPU spent at each frequency step (338–1380 MHz on the M3 Pro).
+
+macOS does not expose per-core GPU activity, not even to root, and the scheduler spreads work across every
+core. So all cores glow together at the measured utilisation; each one flickers on its own clock only so
+the view looks alive. Compute work (ML, compute shaders) shows up in utilisation but not in tiler or renderer,
+which are graphics stages.
+
+Particles and flicker run in the render server, so the app itself costs almost nothing between updates. While
+ordinary windows cover the stage, it stops emitting and stops reading GPU data.
+Turn it on or off from the menu: *Metal animacija (centar)*.
+
 ## Install on a new Mac
 
 ```sh

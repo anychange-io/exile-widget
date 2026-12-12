@@ -33,7 +33,7 @@ final class ProcessSampler: @unchecked Sendable {
     private var lastCPUTime: [Int32: Double] = [:]
     private var lastTime: TimeInterval?
     private let myUID = getuid()
-    private var nameCache: [String: (name: String, app: String)] = [:]
+    private var names = ProcessNames()
 
     func sample(topCPU: Int = 6, topMemory: Int = 4) -> ProcessSnapshot? {
         guard let rows = Self.runPS() else { return nil }
@@ -53,7 +53,7 @@ final class ProcessSampler: @unchecked Sendable {
                 cpu = (row.cpuSeconds - prev) / dt * 100
             }
             let memory = Self.footprint(row.pid) ?? row.rssBytes
-            let (name, app) = displayName(row.path)
+            let (name, app) = names.names(forPath: row.path)
             let owner: String? = row.uid == myUID ? nil : (row.uid == 0 ? "root" : "sys")
             entries.append(ProcEntry(pid: row.pid, name: name, owner: owner, cpu: cpu, memory: memory))
             let agg = perApp[app] ?? (0, 0)
@@ -71,37 +71,6 @@ final class ProcessSampler: @unchecked Sendable {
             .prefix(topMemory)
 
         return ProcessSnapshot(count: rows.count, topCPU: Array(cpuTop), topMemory: Array(memTop))
-    }
-
-    // MARK: Names
-
-    /// "…/Google Chrome.app/…/Google Chrome Helper (Renderer).app/…/Google Chrome Helper (Renderer)"
-    ///   → name "Chrome Helper (Renderer)", app "Google Chrome"
-    /// "/usr/libexec/logd" → name "logd", app "logd"
-    private func displayName(_ path: String) -> (String, String) {
-        if let cached = nameCache[path] { return cached }
-        let parts = path.split(separator: "/").map(String.init)
-        let bundles = parts.compactMap { part -> String? in
-            if part.hasSuffix(".app") { return String(part.dropLast(4)) }
-            if part.hasSuffix(".xpc") {
-                // "com.apple.Virtualization.VirtualMachine.xpc" -> "Virtualization.VirtualMachine"
-                let comps = part.dropLast(4).split(separator: ".")
-                return comps.count > 2 ? comps.suffix(2).joined(separator: ".") : String(part.dropLast(4))
-            }
-            return nil
-        }
-        let exe = parts.last ?? path
-        let app = bundles.first ?? exe
-        var name = bundles.last ?? exe
-        // Inner helper bundles repeat the outer app's name: drop its first word, which is usually the vendor.
-        if bundles.count > 1, name.hasPrefix(app + " "), let space = app.firstIndex(of: " ") {
-            let vendor = app[..<space]
-            if name.hasPrefix(vendor + " ") { name = String(name.dropFirst(vendor.count + 1)) }
-        }
-        let result = (name, app)
-        if nameCache.count > 4000 { nameCache.removeAll() }
-        nameCache[path] = result
-        return result
     }
 
     // MARK: Sources
