@@ -186,7 +186,7 @@ final class Monitor: ObservableObject {
 @MainActor
 final class Settings: ObservableObject {
     enum Section: String, CaseIterable, Identifiable {
-        case header, cpu, gpu, memory, disk, network, power, processes, cpuStage, metal
+        case header, cpu, gpu, memory, disk, network, power, processes, cpuStage, metal, alerts
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -200,6 +200,7 @@ final class Settings: ObservableObject {
             case .processes: return "Procesi"
             case .cpuStage: return "CPU animacija (centar)"
             case .metal: return "Metal animacija (centar)"
+            case .alerts: return "Upozorenja (obaveštenja)"
             }
         }
     }

@@ -1,6 +1,7 @@
 import AppKit
 import ServiceManagement
 import SwiftUI
+import UserNotifications
 
 /// Borderless, transparent window living just above the wallpaper.
 /// It never takes focus, ignores the mouse, stays on every Space and survives Mission Control.
@@ -26,6 +27,7 @@ final class DesktopWindow: NSWindow {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let monitor = Monitor()
     private let settings = Settings()
+    private let alerts = AlertCenter()
     private var window: DesktopWindow!
     // Center-of-desktop animations, stacked CPU above GPU.
     private var cpuWindow: DesktopWindow?, cpuView: CPUStageView?, cpuVisible = false
@@ -37,7 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = DesktopWindow()
-        let host = NSHostingView(rootView: WidgetRoot(monitor: monitor, settings: settings))
+        let host = NSHostingView(rootView: WidgetRoot(monitor: monitor, settings: settings, alerts: alerts))
         host.wantsLayer = true
         host.layer?.backgroundColor = .clear
         window.contentView = host
@@ -49,9 +51,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
 
         setUpStatusItem()
+        alerts.enabled = settings.isVisible(.alerts)
+        if alerts.enabled { alerts.requestPermission() }
         updateSamplingFlags()
         monitor.onRefresh = { [weak self] state in
             guard let self else { return }
+            self.alerts.evaluate(state)
             let b = CGFloat(self.settings.brightness)
             if self.metalVisible { self.metalView?.update(state.metal, gpuTemp: state.thermal?.gpu, brightness: b) }
             if self.cpuVisible {
@@ -140,7 +145,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateSamplingFlags() {
         monitor.sampleMetal = metalVisible
         monitor.sampleCPU = cpuVisible
-        monitor.sampleProcesses = settings.isVisible(.processes) || cpuVisible
+        // Alerts need the process list too (runaway processes); hidden, it is sampled every 10 s.
+        monitor.sampleProcesses = settings.isVisible(.processes) || cpuVisible || settings.isVisible(.alerts)
     }
 
     /// NSWindow.occlusionState is always .visible for desktop-level windows, so coverage is
@@ -281,6 +287,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refresh.submenu = refreshMenu
         menu.addItem(refresh)
 
+        let test = NSMenuItem(title: "Pošalji probno upozorenje", action: #selector(sendTestAlert), keyEquivalent: "")
+        test.target = self
+        test.isEnabled = settings.isVisible(.alerts)
+        menu.addItem(test)
+
         let login = NSMenuItem(title: "Pokreni pri prijavi", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
@@ -296,8 +307,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.toggle(s)
         contentHeight = 0
         if s == .metal || s == .cpuStage { applyStageSettings() }
+        if s == .alerts {
+            alerts.enabled = settings.isVisible(.alerts)
+            if alerts.enabled { alerts.requestPermission() }
+        }
         updateSamplingFlags()
     }
+
+    @objc private func sendTestAlert() { alerts.sendTest() }
 
     @objc private func setInterval(_ sender: NSMenuItem) {
         guard let v = sender.representedObject as? Double else { return }
@@ -366,6 +383,27 @@ struct ExileWidgetMain {
             print(String(format: "power W  gpu %.3f  cpu %.3f  ane %.3f  dram %.3f",
                          m.gpuWatts ?? -1, m.cpuWatts ?? -1, m.aneWatts ?? -1, m.dramWatts ?? -1))
             for c in m.clients.prefix(8) { print(String(format: "  %5.1f%%  %@", c.share * 100, c.name)) }
+            exit(0)
+        }
+
+        // `ExileWidget --notify-status`: whether macOS lets us post notifications.
+        if args.contains("--notify-status") {
+            let done = DispatchSemaphore(value: 0)
+            if args.contains("--request") {
+                UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
+                    print("request granted:", granted, "error:", error.map { "\($0)" } ?? "none")
+                    done.signal()
+                }
+                done.wait()
+            }
+            UNUserNotificationCenter.current().getNotificationSettings { s in
+                let names: [UNAuthorizationStatus: String] = [.notDetermined: "notDetermined", .denied: "denied",
+                    .authorized: "authorized", .provisional: "provisional"]
+                print("notifications:", names[s.authorizationStatus] ?? "\(s.authorizationStatus.rawValue)",
+                      "alert style:", s.alertStyle.rawValue)
+                done.signal()
+            }
+            done.wait()
             exit(0)
         }
 

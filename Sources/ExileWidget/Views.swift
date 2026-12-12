@@ -521,13 +521,34 @@ struct ProcessSection: View {
 
 // MARK: - Root
 
+struct AlertLines: View {
+    @ObservedObject var alerts: AlertCenter
+    let p: Palette
+    var body: some View {
+        if !alerts.active.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(alerts.active, id: \.self) { line in
+                    HStack(spacing: 6) {
+                        Circle().fill(p.crit).frame(width: 5, height: 5)
+                        Text(line).lineLimit(1).truncationMode(.middle)
+                    }
+                }
+            }
+            .font(smallFont)
+            .foregroundStyle(p.crit)
+        }
+    }
+}
+
 struct WidgetRoot: View {
     @ObservedObject var monitor: Monitor
     @ObservedObject var settings: Settings
+    let alerts: AlertCenter
 
     var body: some View {
         let p = Palette(brightness: settings.brightness)
         VStack(alignment: .leading, spacing: 19) {
+            AlertLines(alerts: alerts, p: p)
             if settings.isVisible(.header) { HeaderSection(monitor: monitor, p: p) }
             if settings.isVisible(.cpu) { CPUSection(monitor: monitor, p: p) }
             if settings.isVisible(.gpu) { GPUSection(monitor: monitor, p: p) }
