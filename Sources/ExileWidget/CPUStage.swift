@@ -25,7 +25,7 @@ final class CPUStageView: StageCanvas {
     private var pLabel = CATextLayer(), eLabel = CATextLayer()
     private var pCores: [CALayer] = [], eCores: [CALayer] = []
     private var pFreq: [CATextLayer] = [], eFreq: [CATextLayer] = []
-    private var powerBig = CATextLayer(), powerSplit = CATextLayer()
+    private var powerBig = CATextLayer(), powerSplit = CATextLayer(), tempLine = CATextLayer()
     private var pBars: [CALayer] = [], eBars: [CALayer] = []
     private var pRange = CATextLayer(), eRange = CATextLayer()
     private var footer = CATextLayer()
@@ -67,7 +67,8 @@ final class CPUStageView: StageCanvas {
         addLabel("Potrošnja", CGRect(x: powerX, y: 66, width: 200, height: 12))
         powerBig = text(at: CGRect(x: powerX, y: 84, width: 200, height: 40))
         powerSplit = text(at: CGRect(x: powerX, y: 126, width: 200, height: 16))
-        addLabel("P frekvencije", CGRect(x: powerX, y: 160, width: 200, height: 10), size: 8)
+        tempLine = text(at: CGRect(x: powerX, y: 142, width: 200, height: 16))
+        addLabel("P frekvencije", CGRect(x: powerX, y: 164, width: 200, height: 10), size: 8)
         (pBars, pRange) = strip(top: 174, steps: max(PMGR.table("voltage-states5-sram").count, 1))
         addLabel("E frekvencije", CGRect(x: powerX, y: 222, width: 200, height: 10), size: 8)
         (eBars, eRange) = strip(top: 236, steps: max(PMGR.table("voltage-states1-sram").count, 1))
@@ -111,7 +112,8 @@ final class CPUStageView: StageCanvas {
 
     // MARK: Updating
 
-    func update(soc: CPUSocSample?, processes: ProcessSnapshot?, load: (Double, Double, Double), brightness: CGFloat) {
+    func update(soc: CPUSocSample?, processes: ProcessSnapshot?, load: (Double, Double, Double),
+                thermal: ThermalSample?, brightness: CGFloat) {
         guard built else { return }
         self.brightness = brightness
         CATransaction.begin()
@@ -157,6 +159,11 @@ final class CPUStageView: StageCanvas {
         if let w = p?.watts { split.append("P " + Self.watts(w)) }
         if let w = e?.watts { split.append("E " + Self.watts(w)) }
         set(powerSplit, split.joined(separator: "  ·  "), size: 11, alpha: 0.45)
+        var temps: [String] = []
+        if let t = thermal?.cpuP { temps.append(String(format: "P %.0f°", t)) }
+        if let t = thermal?.cpuE { temps.append(String(format: "E %.0f°", t)) }
+        if let f = thermal?.fans, !f.isEmpty { temps.append(Fmt.fans(f)) }
+        set(tempLine, temps.joined(separator: "  ·  "), size: 11, alpha: 0.45)
         if let p { set(pRange, String(format: "%.0f – %.0f MHz", p.stepsMHz.first ?? 0, p.maxMHz ?? 0), size: 8.5, alpha: 0.3) }
         if let e { set(eRange, String(format: "%.0f – %.0f MHz", e.stepsMHz.first ?? 0, e.maxMHz ?? 0), size: 8.5, alpha: 0.3) }
 

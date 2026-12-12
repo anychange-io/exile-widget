@@ -63,6 +63,14 @@ enum Fmt {
         return String(format: "%.1f GB", mb / 1024)
     }
 
+    static func fans(_ fans: [FanState]) -> String {
+        let spinning = fans.filter { $0.rpm > 100 }
+        if fans.isEmpty { return "" }
+        if spinning.isEmpty { return "ventilator miruje" }
+        let avg = spinning.reduce(0) { $0 + $1.rpm } / Double(spinning.count)
+        return String(format: "ventilator %.0f rpm", avg)
+    }
+
     static func minutes(_ m: Int) -> String { m >= 60 ? "\(m / 60)h \(m % 60)m" : "\(m)m" }
 }
 
@@ -219,6 +227,28 @@ struct HeaderSection: View {
             Text("up \(Fmt.duration(monitor.uptime))   load \(String(format: "%.2f  %.2f  %.2f", l.0, l.1, l.2))")
                 .font(smallFont)
                 .foregroundStyle(p.secondary)
+            if let t = monitor.thermal, t.cpu != nil || !t.fans.isEmpty {
+                HStack(spacing: 10) {
+                    if let c = t.cpu { temp("CPU", c) }
+                    if let g = t.gpu { temp("GPU", g) }
+                    Text(Fmt.fans(t.fans)).foregroundStyle(p.label)
+                    if t.throttling {
+                        Text("USPORAVA").font(labelFont).tracking(1.6).foregroundStyle(p.crit)
+                    } else if t.state == .fair {
+                        Text("TOPLO").font(labelFont).tracking(1.6).foregroundStyle(p.warn)
+                    }
+                }
+                .font(smallFont)
+            }
+        }
+    }
+}
+
+extension HeaderSection {
+    fileprivate func temp(_ label: String, _ c: Double) -> some View {
+        HStack(spacing: 3) {
+            Text(label).foregroundStyle(p.label)
+            Text("\(Int(c.rounded()))°").foregroundStyle(c >= 95 ? p.crit : c >= 85 ? p.warn : p.secondary)
         }
     }
 }

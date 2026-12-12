@@ -35,7 +35,7 @@ final class ProcessSampler: @unchecked Sendable {
     private let myUID = getuid()
     private var names = ProcessNames()
 
-    func sample(topCPU: Int = 6, topMemory: Int = 4) -> ProcessSnapshot? {
+    func sample(topCPU: Int = 5, topMemory: Int = 4) -> ProcessSnapshot? {
         guard let rows = Self.runPS() else { return nil }
         let now = ProcessInfo.processInfo.systemUptime
         let dt = lastTime.map { now - $0 } ?? 0

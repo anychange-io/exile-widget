@@ -136,7 +136,7 @@ final class MetalStageView: StageCanvas {
 
     // MARK: Updating
 
-    func update(_ m: MetalSample?, brightness: CGFloat) {
+    func update(_ m: MetalSample?, gpuTemp: Double?, brightness: CGFloat) {
         guard built, let m else { return }
         self.brightness = brightness
         CATransaction.begin()
@@ -166,7 +166,9 @@ final class MetalStageView: StageCanvas {
         set(tilerValue, Self.percent(m.tiler), size: 9, alpha: 0.4)
         set(rendererValue, Self.percent(m.renderer), size: 9, alpha: 0.4)
         set(utilText, Self.percent(m.device), size: 40, weight: .ultraLight, alpha: m.device > 0.9 ? 0.95 : 0.88)
-        set(freqText, m.frequencyMHz.map { String(format: "%.0f MHz", $0) } ?? "– MHz", size: 12, alpha: 0.55)
+        var freq = m.frequencyMHz.map { String(format: "%.0f MHz", $0) } ?? "– MHz"
+        if let t = gpuTemp { freq += String(format: "  ·  %.0f°", t) }
+        set(freqText, freq, size: 12, alpha: 0.55)
         set(gpuPowerText, m.gpuWatts.map { Self.watts($0) } ?? "– W", size: 12, alpha: 0.55)
 
         // Memory text.

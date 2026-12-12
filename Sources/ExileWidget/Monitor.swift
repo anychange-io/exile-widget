@@ -27,6 +27,7 @@ struct MonitorState {
     var processes: ProcessSnapshot?
     var metal: MetalSample?
     var cpuSoc: CPUSocSample?
+    var thermal: ThermalSample?
 
     var cpuHistory = History()
     var gpuHistory = History()
@@ -66,6 +67,7 @@ final class Monitor: ObservableObject {
     var load: (Double, Double, Double) { shown.load }
     var uptime: TimeInterval { shown.uptime }
     var processes: ProcessSnapshot? { shown.processes }
+    var thermal: ThermalSample? { shown.thermal }
     var cpuHistory: History { shown.cpuHistory }
     var gpuHistory: History { shown.gpuHistory }
     var memHistory: History { shown.memHistory }
@@ -78,6 +80,7 @@ final class Monitor: ObservableObject {
     private let procSampler = ProcessSampler()
     let metalSampler = MetalSampler()
     private let cpuSocSampler = CPUSocSampler()
+    private let thermalSampler = ThermalSampler()
     /// Per-core CPU detail for the CPU stage: sampled only while it is visible.
     var sampleCPU = false
     /// GPU detail for the center stage: sampled only while the stage is on.
@@ -168,6 +171,7 @@ final class Monitor: ObservableObject {
             state.power = PowerSampler.sample()
             state.load = SystemInfo.loadAverage()
             state.uptime = SystemInfo.uptime
+            state.thermal = thermalSampler.sample()
         }
 
         if sampleMetal { state.metal = metalSampler.sample() }

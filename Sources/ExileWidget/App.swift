@@ -53,9 +53,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         monitor.onRefresh = { [weak self] state in
             guard let self else { return }
             let b = CGFloat(self.settings.brightness)
-            if self.metalVisible { self.metalView?.update(state.metal, brightness: b) }
+            if self.metalVisible { self.metalView?.update(state.metal, gpuTemp: state.thermal?.gpu, brightness: b) }
             if self.cpuVisible {
-                self.cpuView?.update(soc: state.cpuSoc, processes: state.processes, load: state.load, brightness: b)
+                self.cpuView?.update(soc: state.cpuSoc, processes: state.processes, load: state.load,
+                                     thermal: state.thermal, brightness: b)
             }
         }
         applyStageSettings()
@@ -185,7 +186,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 updateSamplingFlags()
                 if visible {
                     let st = monitor.latest
-                    cpuView?.update(soc: monitor.sampleCPUNow(), processes: st.processes, load: st.load, brightness: b)
+                    cpuView?.update(soc: monitor.sampleCPUNow(), processes: st.processes, load: st.load,
+                                    thermal: st.thermal, brightness: b)
                 }
             }
         }
@@ -195,7 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 metalVisible = visible
                 metalView?.setActive(visible)
                 updateSamplingFlags()       // no GPU polling while nobody can see it
-                if visible { metalView?.update(monitor.sampleMetalNow(), brightness: b) }
+                if visible { metalView?.update(monitor.sampleMetalNow(), gpuTemp: monitor.latest.thermal?.gpu, brightness: b) }
             }
         }
         if debug {
@@ -364,6 +366,17 @@ struct ExileWidgetMain {
             print(String(format: "power W  gpu %.3f  cpu %.3f  ane %.3f  dram %.3f",
                          m.gpuWatts ?? -1, m.cpuWatts ?? -1, m.aneWatts ?? -1, m.dramWatts ?? -1))
             for c in m.clients.prefix(8) { print(String(format: "  %5.1f%%  %@", c.share * 100, c.name)) }
+            exit(0)
+        }
+
+        // `ExileWidget --thermal-dump`: temperatures and fans from the SMC.
+        if args.contains("--thermal-dump") {
+            let t = ThermalSampler()
+            Thread.sleep(forTimeInterval: 2)       // discovery runs in the background
+            let s = t.sample()
+            func f(_ v: Double?) -> String { v.map { String(format: "%.1f°", $0) } ?? "–" }
+            print("CPU P \(f(s.cpuP))  E \(f(s.cpuE))  GPU \(f(s.gpu))  hottest \(f(s.hottest))  battery \(f(s.battery))  SSD \(f(s.ssd))")
+            print("fans", s.fans.map { String(format: "%.0f/%.0f rpm", $0.rpm, $0.maxRPM) }, "state", s.state.rawValue)
             exit(0)
         }
 
