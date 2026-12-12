@@ -14,72 +14,136 @@ struct History {
     }
 }
 
+/// Everything the widget shows, published as one value so a refresh is a single SwiftUI update.
+struct MonitorState {
+    var cpu: CPUSample?
+    var memory: MemorySample?
+    var gpu: Double?
+    var disk: DiskSample?
+    var network: NetworkSample?
+    var power: PowerSample?
+    var load: (Double, Double, Double) = (0, 0, 0)
+    var uptime: TimeInterval = 0
+    var processes: ProcessSnapshot?
+
+    var cpuHistory = History()
+    var gpuHistory = History()
+    var memHistory = History()
+    var netInHistory = History()
+    var netOutHistory = History()
+}
+
 @MainActor
 final class Monitor: ObservableObject {
-    @Published private(set) var cpu: CPUSample?
-    @Published private(set) var memory: MemorySample?
-    @Published private(set) var gpu: Double?
-    @Published private(set) var disk: DiskSample?
-    @Published private(set) var network: NetworkSample?
-    @Published private(set) var power: PowerSample?
-    @Published private(set) var load: (Double, Double, Double) = (0, 0, 0)
-    @Published private(set) var uptime: TimeInterval = 0
+    /// What the views render. Only updated while the widget is actually visible on screen.
+    @Published private(set) var shown = MonitorState()
+    /// Always kept current, so the graphs are complete the moment the desktop is revealed.
+    private var state = MonitorState()
 
-    @Published private(set) var cpuHistory = History()
-    @Published private(set) var gpuHistory = History()
-    @Published private(set) var memHistory = History()
-    @Published private(set) var netInHistory = History()
-    @Published private(set) var netOutHistory = History()
+    var cpu: CPUSample? { shown.cpu }
+    var memory: MemorySample? { shown.memory }
+    var gpu: Double? { shown.gpu }
+    var disk: DiskSample? { shown.disk }
+    var network: NetworkSample? { shown.network }
+    var power: PowerSample? { shown.power }
+    var load: (Double, Double, Double) { shown.load }
+    var uptime: TimeInterval { shown.uptime }
+    var processes: ProcessSnapshot? { shown.processes }
+    var cpuHistory: History { shown.cpuHistory }
+    var gpuHistory: History { shown.gpuHistory }
+    var memHistory: History { shown.memHistory }
+    var netInHistory: History { shown.netInHistory }
+    var netOutHistory: History { shown.netOutHistory }
 
     private let cpuSampler = CPUSampler()
     private let diskSampler = DiskSampler()
     private let netSampler = NetworkSampler()
+    private let procSampler = ProcessSampler()
+    private let procQueue = DispatchQueue(label: "exile.processes", qos: .utility)
+    private var procBusy = false
     private var timer: Timer?
-    private var tick = 0
+    private var lastProcessSample: TimeInterval = -.infinity
+    private var lastSlowSample: TimeInterval = -.infinity
 
-    func start() {
+    /// Spawning ps is the most expensive sampling we do: only when the section is shown.
+    var sampleProcesses = true
+
+    /// Set from the window's occlusion state. Redrawing SwiftUI is most of our cost,
+    /// and the desktop is usually covered by windows.
+    var isVisible = true {
+        didSet { if isVisible && !oldValue { shown = state } }
+    }
+
+    func start(interval: TimeInterval) {
         // Prime the delta-based samplers so the first visible frame has real numbers.
         _ = cpuSampler.sample()
         _ = diskSampler.sample()
         _ = netSampler.sample()
         refresh()
+        setInterval(interval)
+    }
 
-        let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+    func setInterval(_ interval: TimeInterval) {
+        timer?.invalidate()
+        let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
-        t.tolerance = 0.15
+        t.tolerance = interval * 0.15
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }
 
     private func refresh() {
-        tick += 1
-
         if let c = cpuSampler.sample() {
-            cpu = c
-            cpuHistory.push(c.total)
+            state.cpu = c
+            state.cpuHistory.push(c.total)
         }
         if let m = MemorySampler.sample() {
-            memory = m
-            memHistory.push(m.usedFraction)
+            state.memory = m
+            state.memHistory.push(m.usedFraction)
         }
         if let g = GPUSampler.sample() {
-            gpu = g
-            gpuHistory.push(g)
+            state.gpu = g
+            state.gpuHistory.push(g)
         }
         let n = netSampler.sample()
-        network = n
-        netInHistory.push(n.inPerSec)
-        netOutHistory.push(n.outPerSec)
+        state.network = n
+        state.netInHistory.push(n.inPerSec)
+        state.netOutHistory.push(n.outPerSec)
 
-        disk = diskSampler.sample()
+        state.disk = diskSampler.sample()
+
+        let now = ProcessInfo.processInfo.systemUptime
+
+        // Processes: every 2 s while visible, every 10 s while hidden (so the first
+        // visible frame already has CPU deltas). Off the main thread: it spawns /bin/ps.
+        let processEvery: TimeInterval = isVisible ? 1.9 : 9.9
+        if sampleProcesses && now - lastProcessSample >= processEvery && !procBusy {
+            procBusy = true
+            lastProcessSample = now
+            let sampler = procSampler
+            procQueue.async { [weak self] in
+                let snapshot = sampler.sample()
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.procBusy = false
+                    if let snapshot {
+                        self.state.processes = snapshot
+                        if self.isVisible { self.shown.processes = snapshot }
+                    }
+                }
+            }
+        }
 
         // Slow-moving values: every 5 seconds is plenty.
-        if tick % 5 == 1 {
-            power = PowerSampler.sample()
-            load = SystemInfo.loadAverage()
-            uptime = SystemInfo.uptime
+        if now - lastSlowSample >= 4.9 {
+            lastSlowSample = now
+            state.power = PowerSampler.sample()
+            state.load = SystemInfo.loadAverage()
+            state.uptime = SystemInfo.uptime
         }
+
+        if isVisible { shown = state }
     }
 }
 
@@ -87,7 +151,7 @@ final class Monitor: ObservableObject {
 @MainActor
 final class Settings: ObservableObject {
     enum Section: String, CaseIterable, Identifiable {
-        case header, cpu, gpu, memory, disk, network, power
+        case header, cpu, gpu, memory, disk, network, power, processes
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -98,6 +162,7 @@ final class Settings: ObservableObject {
             case .disk: return "Disk"
             case .network: return "Mreža"
             case .power: return "Napajanje"
+            case .processes: return "Procesi"
             }
         }
     }
@@ -108,11 +173,16 @@ final class Settings: ObservableObject {
     @Published var brightness: Double {
         didSet { UserDefaults.standard.set(brightness, forKey: "brightness") }
     }
+    @Published var interval: Double {
+        didSet { UserDefaults.standard.set(interval, forKey: "interval") }
+    }
 
     init() {
         hidden = Set(UserDefaults.standard.stringArray(forKey: "hiddenSections") ?? [])
         let b = UserDefaults.standard.double(forKey: "brightness")
         brightness = b == 0 ? 1.0 : b
+        let i = UserDefaults.standard.double(forKey: "interval")
+        interval = i == 0 ? 2.0 : i
     }
 
     func isVisible(_ s: Section) -> Bool { !hidden.contains(s.rawValue) }

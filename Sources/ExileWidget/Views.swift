@@ -53,6 +53,16 @@ enum Fmt {
         return "\(m)m"
     }
 
+    /// Per-process CPU, percent of one core.
+    static func cpu(_ v: Double) -> String { v < 10 ? String(format: "%.1f%%", v) : String(format: "%.0f%%", v) }
+
+    /// Per-process memory, binary units.
+    static func mem(_ bytes: UInt64) -> String {
+        let mb = Double(bytes) / 1_048_576
+        if mb < 1024 { return String(format: "%.0f MB", mb) }
+        return String(format: "%.1f GB", mb / 1024)
+    }
+
     static func minutes(_ m: Int) -> String { m >= 60 ? "\(m / 60)h \(m % 60)m" : "\(m)m" }
 }
 
@@ -364,10 +374,10 @@ struct NetworkSection: View {
                 VStack(spacing: 1) {
                     Sparkline(values: monitor.netInHistory.values, capacity: monitor.netInHistory.capacity,
                               maxValue: scale, p: p)
-                        .frame(height: 18)
+                        .frame(height: 14)
                     Sparkline(values: monitor.netOutHistory.values, capacity: monitor.netOutHistory.capacity,
                               maxValue: scale, inverted: true, p: p)
-                        .frame(height: 12)
+                        .frame(height: 9)
                 }
             }
         }
@@ -411,6 +421,74 @@ struct PowerSection: View {
     }
 }
 
+struct ProcessSection: View {
+    @ObservedObject var monitor: Monitor
+    let p: Palette
+
+    private let cpuWidth: CGFloat = 44
+    private let memWidth: CGFloat = 56
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    SectionLabel(text: "Procesi", p: p)
+                    Spacer()
+                    if let snap = monitor.processes {
+                        Text("\(snap.count)").font(smallFont).foregroundStyle(p.label)
+                    }
+                }
+                if let snap = monitor.processes {
+                    if snap.topCPU.isEmpty {
+                        Text("—").font(smallFont).foregroundStyle(p.label)
+                    }
+                    ForEach(snap.topCPU) { proc in
+                        HStack(spacing: 6) {
+                            Text(proc.name)
+                                .lineLimit(1).truncationMode(.middle)
+                                .foregroundStyle(proc.cpu >= 50 ? p.value : p.secondary)
+                            if let owner = proc.owner {
+                                Text(owner)
+                                    .font(.system(size: 8, weight: .semibold)).tracking(1)
+                                    .foregroundStyle(p.label)
+                            }
+                            Spacer(minLength: 4)
+                            Text(Fmt.cpu(proc.cpu))
+                                .foregroundStyle(proc.cpu >= 90 ? p.warn : p.secondary)
+                                .frame(width: cpuWidth, alignment: .trailing)
+                            Text(Fmt.mem(proc.memory))
+                                .foregroundStyle(p.label)
+                                .frame(width: memWidth, alignment: .trailing)
+                        }
+                        .font(smallFont)
+                    }
+                }
+            }
+
+            if let snap = monitor.processes, !snap.topMemory.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    SectionLabel(text: "Najviše memorije", p: p)
+                    ForEach(snap.topMemory) { app in
+                        HStack(spacing: 6) {
+                            Text(app.name)
+                                .lineLimit(1).truncationMode(.middle)
+                                .foregroundStyle(p.secondary)
+                            if app.processes > 1 {
+                                Text("×\(app.processes)").foregroundStyle(p.label)
+                            }
+                            Spacer(minLength: 4)
+                            Text(Fmt.mem(app.memory))
+                                .foregroundStyle(p.secondary)
+                                .frame(width: memWidth, alignment: .trailing)
+                        }
+                        .font(smallFont)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Root
 
 struct WidgetRoot: View {
@@ -419,7 +497,7 @@ struct WidgetRoot: View {
 
     var body: some View {
         let p = Palette(brightness: settings.brightness)
-        VStack(alignment: .leading, spacing: 26) {
+        VStack(alignment: .leading, spacing: 19) {
             if settings.isVisible(.header) { HeaderSection(monitor: monitor, p: p) }
             if settings.isVisible(.cpu) { CPUSection(monitor: monitor, p: p) }
             if settings.isVisible(.gpu) { GPUSection(monitor: monitor, p: p) }
@@ -427,6 +505,7 @@ struct WidgetRoot: View {
             if settings.isVisible(.disk) { DiskSection(monitor: monitor, p: p) }
             if settings.isVisible(.network) { NetworkSection(monitor: monitor, p: p) }
             if settings.isVisible(.power) { PowerSection(monitor: monitor, p: p) }
+            if settings.isVisible(.processes) { ProcessSection(monitor: monitor, p: p) }
         }
         .frame(width: WidgetLayout.contentWidth, alignment: .leading)
         .padding(.leading, WidgetLayout.leftMargin)
@@ -437,7 +516,14 @@ struct WidgetRoot: View {
 
 enum WidgetLayout {
     static let contentWidth: CGFloat = 248
-    static let leftMargin: CGFloat = 28
-    static let topMargin: CGFloat = 22
-    static var windowWidth: CGFloat { contentWidth + leftMargin + 24 }
+    /// Where the content starts, measured from the top-left of the visible screen area.
+    static let left: CGFloat = 28
+    static let top: CGFloat = 22
+    /// The window itself starts this far in, so the rounded corners of a window covering the
+    /// desktop do not leave a few pixels of it uncovered (that would count as "visible").
+    static let windowInsetX: CGFloat = 24
+    static let windowInsetY: CGFloat = 18
+    static var leftMargin: CGFloat { left - windowInsetX }
+    static var topMargin: CGFloat { top - windowInsetY }
+    static var windowWidth: CGFloat { leftMargin + contentWidth + 8 }
 }

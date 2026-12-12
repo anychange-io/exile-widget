@@ -179,15 +179,23 @@ final class DiskSampler {
     private var lastRead: UInt64?
     private var lastWrite: UInt64?
     private var lastTime: TimeInterval?
+    private var capacity: (total: UInt64, available: UInt64) = (0, 0)
+    private var capacityTime: TimeInterval = -.infinity
 
     func sample() -> DiskSample? {
-        let url = URL(fileURLWithPath: "/")
-        let values = try? url.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey])
-        let total = UInt64(values?.volumeTotalCapacity ?? 0)
-        let available = UInt64(values?.volumeAvailableCapacityForImportantUsage ?? 0)
+        let now = ProcessInfo.processInfo.systemUptime
+        // "Available for important usage" includes purgeable space and is costly to compute
+        // (~2% CPU if read every second). Free space changes slowly: refresh every 30 s.
+        if now - capacityTime >= 30 {
+            let values = try? URL(fileURLWithPath: "/").resourceValues(
+                forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey])
+            capacity = (UInt64(values?.volumeTotalCapacity ?? 0),
+                        UInt64(values?.volumeAvailableCapacityForImportantUsage ?? 0))
+            capacityTime = now
+        }
+        let (total, available) = capacity
 
         let (read, write) = Self.ioBytes()
-        let now = ProcessInfo.processInfo.systemUptime
         var rps = 0.0, wps = 0.0
         if let lr = lastRead, let lw = lastWrite, let lt = lastTime, now > lt {
             let dt = now - lt
