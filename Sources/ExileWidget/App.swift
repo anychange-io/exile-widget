@@ -465,10 +465,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let figure = "\u{2007}"
         func pad(_ v: String, _ width: Int) -> String { String(repeating: figure, count: max(0, width - v.count)) + v }
         func add(_ label: String, _ value: String, alert: Bool = false) {
-            if out.length > 0 { out.append(NSAttributedString(string: "   ")) }
+            // Compact on purpose: next to the notch macOS hides any item that does not fit.
+            if out.length > 0 { out.append(NSAttributedString(string: "  ", attributes: [.kern: 2])) }
             if !label.isEmpty {
                 out.append(NSAttributedString(string: label + " ", attributes: [
-                    .font: NSFont.systemFont(ofSize: 8.5, weight: .semibold), .kern: 1.4,
+                    .font: NSFont.systemFont(ofSize: 8, weight: .semibold), .kern: 1.0,
                     .foregroundColor: ink.withAlphaComponent(0.5), .baselineOffset: 1.5]))
             }
             out.append(NSAttributedString(string: value, attributes: [
@@ -481,14 +482,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add("MEM", String(format: "%.1f", Double(m.used) / 1_073_741_824), alert: m.pressure == .critical)
         }
         if on(.mbNetwork), let n = s.network {
-            add("", "↓" + pad(NetStageView.short(n.inPerSec), 5) + " ↑" + pad(NetStageView.short(n.outPerSec), 5))
+            add("", "↓" + pad(NetStageView.short(n.inPerSec), 4) + " ↑" + pad(NetStageView.short(n.outPerSec), 4))
         }
         if on(.mbTemp), let t = s.thermal?.cpu { add("", "\(Int(t.rounded()))°", alert: t >= 95) }
         if on(.mbVPN), Mullvad.installed, let v = vpnStatus {
             add("VPN", v.secure ? (Mullvad.code(v) ?? "✓") : v.state == "connecting" ? "…" : "✕", alert: !v.secure && v.state != "connecting")
         }
         if on(.mbCrypto), let sym = activeCryptoSymbols.first, let q = crypto.latest(sym) {
-            add(CryptoModel.split(sym).0, CryptoModel.price(q.price))
+            add(CryptoModel.split(sym).0, q.price >= 1000 ? CryptoModel.price(q.price).components(separatedBy: ".")[0]
+                                                           : CryptoModel.price(q.price))
         }
         if out.length == 0 {
             button.attributedTitle = NSAttributedString()

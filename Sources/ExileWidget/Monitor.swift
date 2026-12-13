@@ -332,10 +332,15 @@ final class Settings: ObservableObject {
 
     init() {
         var h = Set(UserDefaults.standard.stringArray(forKey: "hiddenSections") ?? [])
-        // Switches that start off: stored once as hidden, after that the user decides.
+        // Switches that start off: stored once as hidden, after that the user decides. Saved here
+        // explicitly: didSet does not run in init, and without this they came back on next launch.
         let seeded = Set(UserDefaults.standard.stringArray(forKey: "seededDefaults") ?? [])
-        for item in Item.allCases where item.defaultOff && !seeded.contains(item.rawValue) { h.insert(item.rawValue) }
-        UserDefaults.standard.set(Item.allCases.filter(\.defaultOff).map(\.rawValue), forKey: "seededDefaults")
+        let fresh = Item.allCases.filter { $0.defaultOff && !seeded.contains($0.rawValue) }
+        if !fresh.isEmpty {
+            for item in fresh { h.insert(item.rawValue) }
+            UserDefaults.standard.set(Array(h), forKey: "hiddenSections")
+            UserDefaults.standard.set(Array(seeded) + fresh.map(\.rawValue), forKey: "seededDefaults")
+        }
         hidden = h
         let b = UserDefaults.standard.double(forKey: "brightness")
         brightness = b == 0 ? 1.0 : b
