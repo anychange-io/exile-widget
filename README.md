@@ -65,6 +65,15 @@ visible; rates are differences between snapshots. Server names come from reverse
 resolver, cached, never for private addresses (switch it off in the settings). The center stages move into the
 space between the widget and this panel and scale down if needed.
 
+## Crypto tickers (top center)
+
+Up to four Binance pairs along the top, between the widget and the network panel: pair, live price, 24 h
+change, a price chart (1 h, 24 h, 7 or 30 days) and the 24 h high, low and quote volume. Live numbers come from
+Binance's public WebSocket (`<pair>@miniTicker`, about once a second), charts from REST klines refreshed every
+minute; no API key. While windows cover the strip, updates are kept but not drawn. Pairs are set in the settings
+(type `btc`, `eth`, `SOLUSDT`…, Enter checks the pair on Binance). Hold ⌥ and click a pair to open it on Binance.
+Green and red for up and down are off by default (color is for warnings here); one checkbox turns them on.
+
 ## Exile Dock (bottom)
 
 Apple's Dock icons cannot be restyled: most of them belong to system apps protected by SIP. So Exile hides

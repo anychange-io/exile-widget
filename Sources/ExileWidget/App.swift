@@ -41,6 +41,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var prefsWindow = PreferencesWindow(settings: settings) { [weak self] in self?.toggleLogin() }
     private var observers: Set<AnyCancellable> = []
     private let dock = ExileDock()
+    // Top center: crypto tickers.
+    private let crypto = CryptoModel()
+    private var cryptoWindow: DesktopWindow?, cryptoVisible = false
+    private static let cryptoHeight: CGFloat = 118
     private var sigterm: DispatchSourceSignal?
     private var lastHidden: Set<String> = []
     private var statusItem: NSStatusItem!
@@ -60,7 +64,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         window.orderFrontRegardless()
 
         // Hold ⌥: the widget takes clicks. Let go: it is wallpaper again.
-        interaction.onChange = { [weak self] active in self?.window.ignoresMouseEvents = !active }
+        interaction.onChange = { [weak self] active in
+            self?.window.ignoresMouseEvents = !active
+            self?.cryptoWindow?.ignoresMouseEvents = !active
+        }
         interaction.openHistory = { [weak self] in self?.historyWindow.show() }
         interaction.showLargestFolders = { [weak self] in self?.foldersWindow.show() }
         // EXILE_OPEN=history|folders opens that window at launch (diagnostics).
@@ -101,6 +108,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .sink { [weak self] _ in self?.settingsChanged() }.store(in: &observers)
         settings.$brightness.dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] v in self?.dock.brightness = CGFloat(v) }.store(in: &observers)
+        settings.$cryptoSymbols.dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.applyCrypto(); self?.placeStages() }.store(in: &observers)
+        settings.$cryptoRange.dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.applyCrypto() }.store(in: &observers)
         settings.$interval.dropFirst().removeDuplicates().receive(on: DispatchQueue.main)
             .sink { [weak self] v in self?.monitor.setInterval(v) }.store(in: &observers)
         monitor.onRefresh = { [weak self] state in
@@ -153,6 +164,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         monitor.flowDNS = settings.isVisible(.flowDNS)
         applyDock()
         applyStageSettings()
+    }
+
+    private var activeCryptoSymbols: [String] { settings.cryptoSymbols.filter { !$0.isEmpty } }
+
+    private func applyCrypto() {
+        if settings.isVisible(.crypto), !activeCryptoSymbols.isEmpty {
+            if cryptoWindow == nil {
+                let w = DesktopWindow()
+                let host = ClickThroughHostingView(rootView: AnyView(EmptyView()))
+                host.wantsLayer = true
+                host.layer?.backgroundColor = .clear
+                w.contentView = host
+                cryptoWindow = w
+            }
+            crypto.start(symbols: activeCryptoSymbols, range: settings.cryptoRange)
+            cryptoWindow?.orderFrontRegardless()
+        } else {
+            crypto.stop()
+            cryptoWindow?.orderOut(nil)
+            cryptoVisible = false
+        }
     }
 
     private func applyDock() {
@@ -210,6 +242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             netWindow?.orderOut(nil)
             netVisible = false
         }
+        applyCrypto()
         placeStages()
         updateSamplingFlags()
     }
@@ -230,15 +263,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // The center stages sit between the widget and the panel, scaled down if they do not fit.
         let left = vf.minX + WidgetLayout.left + WidgetLayout.contentWidth + 18
+        var ceiling = vf.maxY
+        if settings.isVisible(.crypto), let w = cryptoWindow, let host = w.contentView as? ClickThroughHostingView<AnyView> {
+            // Tickers along the top, as wide as the space allows (columns up to 200 pt).
+            let n = CGFloat(max(activeCryptoSymbols.count, 1))
+            let gap = CryptoStrip.gap
+            let column = min(200, ((right - left) - gap * (n - 1)) / n).rounded(.down)
+            let width = column * n + gap * (n - 1)
+            let frame = NSRect(x: ((left + right) / 2 - width / 2).rounded(), y: vf.maxY - WidgetLayout.top - Self.cryptoHeight,
+                               width: width, height: Self.cryptoHeight)
+            host.rootView = AnyView(CryptoStrip(model: crypto, settings: settings, columnWidth: column)
+                .environmentObject(interaction))
+            w.setFrame(frame, display: true)
+            ceiling = frame.minY - 24
+        }
         let gap: CGFloat = 40
         var stack: [(DesktopWindow, StageCanvas, CGSize)] = []
         if settings.isVisible(.cpuStage), let w = cpuWindow, let v = cpuView { stack.append((w, v, CPUStageView.size)) }
         if settings.isVisible(.metal), let w = metalWindow, let v = metalView { stack.append((w, v, MetalStageView.size)) }
         let widest = stack.map(\.2.width).max() ?? 1
         let tallest = stack.reduce(0) { $0 + $1.2.height } + gap * CGFloat(max(stack.count - 1, 0))
-        let scale = min(1, (right - left) / widest, (vf.height - 20) / max(tallest, 1))
+        // Keep clear of Exile Dock along the bottom.
+        let floor = settings.isVisible(.dock) ? max(vf.minY, screen.frame.minY + DockView.height + 6) : vf.minY
+        let room = ceiling - floor - 10
+        let scale = min(1, (right - left) / widest, room / max(tallest, 1))
         let midX = (left + right) / 2
-        var top = (vf.midY + tallest * scale / 2).rounded()
+        // Centered on the screen when there is room, otherwise just under the tickers.
+        var top = min(((ceiling + floor) / 2 + tallest * scale / 2).rounded(), ceiling)
         for (w, v, size) in stack {
             let s = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
             v.setScale(scale)
@@ -291,7 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if contentHeight == 0 || coverageTicks % 20 == 0 { contentHeight = host.fittingSize.height }
         let widgetTarget = quartz(window.frame, height: min(window.frame.height, contentHeight))
         monitor.isVisible = !covered(widgetTarget)
-        interaction.setPolling(monitor.isVisible)
+        interaction.setPolling(monitor.isVisible || cryptoVisible)
 
         let b = CGFloat(settings.brightness)
         if let w = cpuWindow, settings.isVisible(.cpuStage) {
@@ -305,6 +356,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     cpuView?.update(soc: monitor.sampleCPUNow(), processes: st.processes, load: st.load,
                                     thermal: st.thermal, brightness: b)
                 }
+            }
+        }
+        if let w = cryptoWindow, settings.isVisible(.crypto), w.isVisible {
+            let visible = !covered(quartz(w.frame))
+            if visible != cryptoVisible {
+                cryptoVisible = visible
+                crypto.isVisible = visible
             }
         }
         if let w = netWindow, settings.isVisible(.netFlows) {

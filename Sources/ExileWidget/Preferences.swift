@@ -18,6 +18,8 @@ struct PreferencesView: View {
                     group("Levo · widget", [.header, .cpu, .gpu, .memory, .disk, .network, .power, .processes])
                 }
                 VStack(alignment: .leading, spacing: 22) {
+                    group("Gore", [.crypto])
+                    cryptoPairs
                     group("Centar", [.cpuStage, .metal])
                     group("Desno", [.netFlows])
                     group("Dole", [.dock])
@@ -56,6 +58,28 @@ struct PreferencesView: View {
             }
         }
         .toggleStyle(.checkbox)
+    }
+
+    private var cryptoPairs: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Parovi sa Binance-a (do 4). Upiši npr. BTC, ETH, SOLUSDT, pa Enter.")
+                .font(.system(size: 11)).foregroundStyle(.white.opacity(0.4))
+            ForEach(0..<CryptoModel.maxPairs, id: \.self) { i in
+                CryptoPairField(symbol: Binding(
+                    get: { settings.cryptoSymbols[i] },
+                    set: { settings.cryptoSymbols[i] = $0 }))
+            }
+            HStack {
+                Text("Grafikon").frame(width: 90, alignment: .leading)
+                Picker("", selection: $settings.cryptoRange) {
+                    ForEach(CryptoRange.allCases) { Text($0.title).tag($0) }
+                }
+                .labelsHidden().pickerStyle(.segmented).frame(width: 230)
+            }
+            .font(.system(size: 13))
+        }
+        .padding(.leading, 20)
+        .disabled(!settings.isVisible(.crypto))
     }
 
     private var general: some View {
@@ -103,7 +127,7 @@ final class PreferencesWindow {
 
     func show() {
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 700),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 820),
                              styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
             w.title = "Exile Widget: podešavanja"

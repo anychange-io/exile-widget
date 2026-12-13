@@ -212,7 +212,7 @@ final class Monitor: ObservableObject {
 @MainActor
 final class Settings: ObservableObject {
     enum Section: String, CaseIterable, Identifiable {
-        case header, cpu, gpu, memory, disk, network, power, processes, cpuStage, metal, netFlows, dock, alerts
+        case header, cpu, gpu, memory, disk, network, power, processes, cpuStage, metal, netFlows, crypto, dock, alerts
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -228,6 +228,7 @@ final class Settings: ObservableObject {
             case .metal: return "Metal animacija (centar)"
             case .netFlows: return "Mrežni tokovi (desno)"
             case .dock: return "Exile Dock (dole, umesto Apple-ovog)"
+            case .crypto: return "Kripto tickeri (gore u centru)"
             case .alerts: return "Upozorenja"
             }
         }
@@ -246,6 +247,7 @@ final class Settings: ObservableObject {
         case procTopCPU, procTopMemory
         case flowDiagram, flowConnections, flowListening, flowLoopback, flowDNS
         case dockAutohide
+        case cryptoChart, cryptoChange, cryptoHighLow, cryptoColors
         case alertRunaway, alertMemory, alertDisk, alertThermal, alertNotify
         var id: String { rawValue }
         var section: Section {
@@ -260,6 +262,7 @@ final class Settings: ObservableObject {
             case .procTopCPU, .procTopMemory: return .processes
             case .flowDiagram, .flowConnections, .flowListening, .flowLoopback, .flowDNS: return .netFlows
             case .dockAutohide: return .dock
+            case .cryptoChart, .cryptoChange, .cryptoHighLow, .cryptoColors: return .crypto
             case .alertRunaway, .alertMemory, .alertDisk, .alertThermal, .alertNotify: return .alerts
             }
         }
@@ -285,6 +288,10 @@ final class Settings: ObservableObject {
             case .flowLoopback: return "lokalni saobraćaj (loopback)"
             case .flowDNS: return "imena servera (reverse DNS)"
             case .dockAutohide: return "skloni se kad prozor uđe u njega"
+            case .cryptoChart: return "grafikon"
+            case .cryptoChange: return "promena za 24 h"
+            case .cryptoHighLow: return "maksimum, minimum i promet 24 h"
+            case .cryptoColors: return "zeleno i crveno za rast i pad"
             case .alertRunaway: return "proces iznad 100% CPU-a 10 min"
             case .alertMemory: return "kritičan pritisak memorije"
             case .alertDisk: return "skoro pun disk"
@@ -293,7 +300,7 @@ final class Settings: ObservableObject {
             }
         }
         /// Off until switched on.
-        var defaultOff: Bool { self == .flowLoopback }
+        var defaultOff: Bool { self == .flowLoopback || self == .cryptoColors }
     }
 
     @Published var hidden: Set<String> {
@@ -304,6 +311,13 @@ final class Settings: ObservableObject {
     }
     @Published var interval: Double {
         didSet { UserDefaults.standard.set(interval, forKey: "interval") }
+    }
+    /// Four slots, "" = empty. Binance pairs such as BTCUSDT.
+    @Published var cryptoSymbols: [String] {
+        didSet { UserDefaults.standard.set(cryptoSymbols, forKey: "cryptoSymbols") }
+    }
+    @Published var cryptoRange: CryptoRange {
+        didSet { UserDefaults.standard.set(cryptoRange.rawValue, forKey: "cryptoRange") }
     }
 
     init() {
@@ -317,6 +331,10 @@ final class Settings: ObservableObject {
         brightness = b == 0 ? 1.0 : b
         let i = UserDefaults.standard.double(forKey: "interval")
         interval = i == 0 ? 2.0 : i
+        var syms = UserDefaults.standard.stringArray(forKey: "cryptoSymbols") ?? ["BTCUSDT", "ETHUSDT", "SOLUSDT", ""]
+        while syms.count < CryptoModel.maxPairs { syms.append("") }
+        cryptoSymbols = Array(syms.prefix(CryptoModel.maxPairs))
+        cryptoRange = CryptoRange(rawValue: UserDefaults.standard.string(forKey: "cryptoRange") ?? "") ?? .h24
     }
 
     func isVisible(_ s: Section) -> Bool { !hidden.contains(s.rawValue) }
