@@ -249,7 +249,7 @@ final class Settings: ObservableObject {
         case flowDiagram, flowConnections, flowListening, flowLoopback, flowDNS
         case dockAutohide
         case cryptoChart, cryptoChange, cryptoHighLow, cryptoColors
-        case mbCPU, mbGPU, mbMemory, mbNetwork, mbTemp, mbCrypto
+        case mbCPU, mbGPU, mbMemory, mbNetwork, mbTemp, mbCrypto, mbVPN
         case alertRunaway, alertMemory, alertDisk, alertThermal, alertNotify
         var id: String { rawValue }
         var section: Section {
@@ -265,7 +265,7 @@ final class Settings: ObservableObject {
             case .flowDiagram, .flowConnections, .flowListening, .flowLoopback, .flowDNS: return .netFlows
             case .dockAutohide: return .dock
             case .cryptoChart, .cryptoChange, .cryptoHighLow, .cryptoColors: return .crypto
-            case .mbCPU, .mbGPU, .mbMemory, .mbNetwork, .mbTemp, .mbCrypto: return .menuBar
+            case .mbCPU, .mbGPU, .mbMemory, .mbNetwork, .mbTemp, .mbCrypto, .mbVPN: return .menuBar
             case .alertRunaway, .alertMemory, .alertDisk, .alertThermal, .alertNotify: return .alerts
             }
         }
@@ -301,6 +301,7 @@ final class Settings: ObservableObject {
             case .mbNetwork: return "mreža ↓ ↑"
             case .mbTemp: return "temperatura CPU-a"
             case .mbCrypto: return "prvi kripto par"
+            case .mbVPN: return "Mullvad VPN (zemlja izlaza)"
             case .alertRunaway: return "proces iznad 100% CPU-a 10 min"
             case .alertMemory: return "kritičan pritisak memorije"
             case .alertDisk: return "skoro pun disk"

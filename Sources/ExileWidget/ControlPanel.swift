@@ -158,6 +158,7 @@ struct ThinSlider: View {
 struct ControlPanelView: View {
     @ObservedObject var model: ControlModel
     @ObservedObject var monitor: Monitor
+    let vpn: MullvadModel
     let actions: [(String, () -> Void)]
 
     private let label = Font.system(size: 9.5, weight: .semibold)
@@ -185,6 +186,7 @@ struct ControlPanelView: View {
                         + (p.systemWatts.map { String(format: " · %.1f W", $0) } ?? ""))
                 }
             }
+            if Mullvad.installed { MullvadSection(model: vpn) }
             HStack(spacing: 16) {
                 ForEach(Array(actions.enumerated()), id: \.offset) { _, a in
                     Button(a.0, action: a.1).buttonStyle(.plain)
@@ -259,17 +261,23 @@ struct ControlPanelView: View {
 final class ControlPanel {
     private var panel: NSPanel?
     private let model = ControlModel()
+    private let vpn = MullvadModel()
     private var outsideMonitor: Any?
     private var clock: Timer?
+    private var top: CGFloat = 0
+    private var resizeObserver: Any?
     var isShown: Bool { panel?.isVisible == true }
 
     func toggle(below button: NSStatusBarButton, monitor: Monitor, actions: [(String, () -> Void)]) {
         if isShown { close(); return }
         model.reload()
-        let host = NSHostingView(rootView: ControlPanelView(model: model, monitor: monitor, actions: actions.map { a in
+        vpn.start()
+        let host = NSHostingController(rootView: ControlPanelView(model: model, monitor: monitor, vpn: vpn, actions: actions.map { a in
             (a.0, { [weak self] in self?.close(); a.1() })
         }))
-        let size = host.fittingSize
+        // The panel follows its content (VPN details arrive later, the country list opens).
+        host.sizingOptions = [.preferredContentSize]
+        let size = host.view.fittingSize
         let p = panel ?? {
             let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             p.level = .popUpMenu
@@ -280,13 +288,24 @@ final class ControlPanel {
             p.becomesKeyOnlyIfNeeded = true
             return p
         }()
-        p.contentView = host
+        p.contentViewController = host
         if let bw = button.window {
             let r = bw.convertToScreen(button.convert(button.bounds, to: nil))
             let screen = bw.screen ?? NSScreen.main
             var x = r.midX - size.width / 2
             if let s = screen { x = min(max(x, s.frame.minX + 6), s.frame.maxX - size.width - 6) }
             p.setFrame(NSRect(x: x, y: r.minY - size.height - 4, width: size.width, height: size.height), display: true)
+            top = r.minY - 4
+        }
+        // Grow downwards: keep the top edge under the menu bar whatever the height.
+        if resizeObserver == nil {
+            resizeObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: p, queue: .main) {
+                [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let p = self.panel, abs(p.frame.maxY - self.top) > 0.5 else { return }
+                    p.setFrameTopLeftPoint(NSPoint(x: p.frame.minX, y: self.top))
+                }
+            }
         }
         p.orderFrontRegardless()
         panel = p
@@ -299,6 +318,7 @@ final class ControlPanel {
     }
 
     func close() {
+        vpn.stop()
         panel?.orderOut(nil)
         if let m = outsideMonitor { NSEvent.removeMonitor(m); outsideMonitor = nil }
         clock?.invalidate(); clock = nil

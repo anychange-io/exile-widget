@@ -42,6 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var observers: Set<AnyCancellable> = []
     private let dock = ExileDock()
     private let controls = ControlPanel()
+    private var vpnStatus: Mullvad.Status?
+    private var vpnBusy = false
     private var statusMenu: NSMenu!
     // Top center: crypto tickers.
     private let crypto = CryptoModel()
@@ -122,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         monitor.onRefresh = { [weak self] state in
             guard let self else { return }
             self.alerts.evaluate(state)
+            self.pollVPN()
             self.updateStatusTitle(state)
             let b = CGFloat(self.settings.brightness)
             if self.metalVisible { self.metalView?.update(state.metal, gpuTemp: state.thermal?.gpu, brightness: b) }
@@ -437,6 +440,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateStatusTitle(monitor.latest)
     }
 
+    /// Mullvad's state for the menu bar, read in the background at most every few seconds.
+    private var lastVPNPoll: TimeInterval = 0
+    private func pollVPN() {
+        guard settings.isVisible(.mbVPN), Mullvad.installed, !vpnBusy else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastVPNPoll >= 4.5 else { return }
+        lastVPNPoll = now
+        vpnBusy = true
+        DispatchQueue.global(qos: .utility).async {
+            let s = Mullvad.status()
+            DispatchQueue.main.async { self.vpnStatus = s; self.vpnBusy = false }
+        }
+    }
+
     /// The menu bar item: live values in the widget's typography (small spaced labels, thin
     /// figures), or the pulse icon when every value is switched off.
     private func updateStatusTitle(_ s: MonitorState) {
@@ -467,6 +484,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add("", "↓" + pad(NetStageView.short(n.inPerSec), 5) + " ↑" + pad(NetStageView.short(n.outPerSec), 5))
         }
         if on(.mbTemp), let t = s.thermal?.cpu { add("", "\(Int(t.rounded()))°", alert: t >= 95) }
+        if on(.mbVPN), Mullvad.installed, let v = vpnStatus {
+            add("VPN", v.secure ? (Mullvad.code(v) ?? "✓") : v.state == "connecting" ? "…" : "✕", alert: !v.secure && v.state != "connecting")
+        }
         if on(.mbCrypto), let sym = activeCryptoSymbols.first, let q = crypto.latest(sym) {
             add(CryptoModel.split(sym).0, CryptoModel.price(q.price))
         }

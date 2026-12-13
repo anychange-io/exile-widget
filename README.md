@@ -104,6 +104,12 @@ Click the item for Exile's control panel (Apple's Control Center cannot be resty
 to history and settings; it closes on any click elsewhere. Right click opens the menu. Sliders are hairlines with
 a point, toggles are words. Apple's own Wi-Fi item can then be hidden in System Settings → Menu Bar.
 
+With Mullvad VPN installed, the panel also has a VPN part driven by Mullvad's own command line client
+(`mullvad`, which talks to the same daemon as their app; nothing of Mullvad is copied): protected or not (click to
+connect or disconnect; red only when traffic is unprotected), exit city, country, server and IP, active features
+(quantum resistance, LAN sharing…), a country list to switch the exit, and lockdown (block traffic without VPN).
+The menu bar can show the exit country (`VPN EE`), red `VPN ✕` when disconnected.
+
 ## Screen saver
 
 `Exile.saver` (installed by `install.sh`, or `scripts/build-saver.sh --install`): black, a thin clock, the date
