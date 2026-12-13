@@ -99,6 +99,11 @@ crypto pair (GPU on request); each one is a checkbox in the settings, and with a
 comes back. Values turn red only when critical. On a dark wallpaper macOS 26 draws the bar without a background;
 if yours has one: System Settings → Menu Bar → *Show menu bar background*.
 
+Click the item for Exile's control panel (Apple's Control Center cannot be restyled): the time and date, volume
+(click the value to mute), built-in display brightness, Wi-Fi and Bluetooth on/off, battery and power, and links
+to history and settings; it closes on any click elsewhere. Right click opens the menu. Sliders are hairlines with
+a point, toggles are words. Apple's own Wi-Fi item can then be hidden in System Settings → Menu Bar.
+
 ## Screen saver
 
 `Exile.saver` (installed by `install.sh`, or `scripts/build-saver.sh --install`): black, a thin clock, the date

@@ -41,6 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var prefsWindow = PreferencesWindow(settings: settings) { [weak self] in self?.toggleLogin() }
     private var observers: Set<AnyCancellable> = []
     private let dock = ExileDock()
+    private let controls = ControlPanel()
+    private var statusMenu: NSMenu!
     // Top center: crypto tickers.
     private let crypto = CryptoModel()
     private var cryptoWindow: DesktopWindow?, cryptoVisible = false
@@ -75,6 +77,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "history": DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.historyWindow.show() }
         case "folders": DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.foldersWindow.show() }
         case "settings": DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.prefsWindow.show() }
+        case "controls": DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            if let b = self.statusItem.button { self.statusClicked(b) }
+        }
         default: break
         }
 
@@ -421,9 +426,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func setUpStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.autosaveName = "ExileWidget"
-        let menu = NSMenu()
-        menu.delegate = self
-        statusItem.menu = menu
+        statusMenu = NSMenu()
+        statusMenu.delegate = self
+        // Left click: Exile's control panel. Right click (or ⌃ click): the menu.
+        if let button = statusItem.button {
+            button.target = self
+            button.action = #selector(statusClicked(_:))
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
         updateStatusTitle(monitor.latest)
     }
 
@@ -538,6 +548,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func sendTestAlert() { alerts.sendTest() }
+
+    @objc private func statusClicked(_ sender: NSStatusBarButton) {
+        let e = NSApp.currentEvent
+        if e?.type == .rightMouseUp || e?.modifierFlags.contains(.control) == true {
+            controls.close()
+            statusItem.menu = statusMenu
+            statusItem.button?.performClick(nil)      // opens the menu
+            statusItem.menu = nil
+            return
+        }
+        controls.toggle(below: sender, monitor: monitor, actions: [
+            ("ISTORIJA", { [weak self] in self?.historyWindow.show() }),
+            ("PODEŠAVANJA", { [weak self] in self?.prefsWindow.show() }),
+            ("MENI", { [weak self] in
+                guard let self else { return }
+                self.statusItem.menu = self.statusMenu
+                self.statusItem.button?.performClick(nil)
+                self.statusItem.menu = nil
+            }),
+        ])
+    }
 
     @objc private func showHistory() { historyWindow.show() }
 
