@@ -19,8 +19,12 @@ die() { printf '\033[31m✗\033[0m %s\n' "$*" >&2; exit 1; }
 
 # ---------- uninstall ----------
 if [[ "${1:-}" == "--uninstall" ]]; then
-  if [[ -x "$BIN" ]]; then "$BIN" --login off >/dev/null 2>&1 || true; fi
+  if [[ -x "$BIN" ]]; then
+    "$BIN" --login off >/dev/null 2>&1 || true
+    "$BIN" --dock-restore >/dev/null 2>&1 || true     # Apple's Dock back as it was
+  fi
   pkill -x ExileWidget 2>/dev/null || true
+  sleep 1
   rm -rf "$APP"
   defaults delete local.exile.widget >/dev/null 2>&1 || true
   say "Exile Widget uklonjen."

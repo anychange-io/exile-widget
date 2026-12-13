@@ -20,6 +20,7 @@ struct PreferencesView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     group("Centar", [.cpuStage, .metal])
                     group("Desno", [.netFlows])
+                    group("Dole", [.dock])
                     group("Upozorenja", [.alerts])
                     general
                 }

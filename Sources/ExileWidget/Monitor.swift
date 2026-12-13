@@ -212,7 +212,7 @@ final class Monitor: ObservableObject {
 @MainActor
 final class Settings: ObservableObject {
     enum Section: String, CaseIterable, Identifiable {
-        case header, cpu, gpu, memory, disk, network, power, processes, cpuStage, metal, netFlows, alerts
+        case header, cpu, gpu, memory, disk, network, power, processes, cpuStage, metal, netFlows, dock, alerts
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -227,6 +227,7 @@ final class Settings: ObservableObject {
             case .cpuStage: return "CPU animacija (centar)"
             case .metal: return "Metal animacija (centar)"
             case .netFlows: return "Mrežni tokovi (desno)"
+            case .dock: return "Exile Dock (dole, umesto Apple-ovog)"
             case .alerts: return "Upozorenja"
             }
         }
@@ -244,6 +245,7 @@ final class Settings: ObservableObject {
         case powerBar
         case procTopCPU, procTopMemory
         case flowDiagram, flowConnections, flowListening, flowLoopback, flowDNS
+        case dockAutohide
         case alertRunaway, alertMemory, alertDisk, alertThermal, alertNotify
         var id: String { rawValue }
         var section: Section {
@@ -257,6 +259,7 @@ final class Settings: ObservableObject {
             case .powerBar: return .power
             case .procTopCPU, .procTopMemory: return .processes
             case .flowDiagram, .flowConnections, .flowListening, .flowLoopback, .flowDNS: return .netFlows
+            case .dockAutohide: return .dock
             case .alertRunaway, .alertMemory, .alertDisk, .alertThermal, .alertNotify: return .alerts
             }
         }
@@ -281,6 +284,7 @@ final class Settings: ObservableObject {
             case .flowListening: return "otvoreni portovi na ovom Mac-u"
             case .flowLoopback: return "lokalni saobraćaj (loopback)"
             case .flowDNS: return "imena servera (reverse DNS)"
+            case .dockAutohide: return "skloni se kad prozor uđe u njega"
             case .alertRunaway: return "proces iznad 100% CPU-a 10 min"
             case .alertMemory: return "kritičan pritisak memorije"
             case .alertDisk: return "skoro pun disk"

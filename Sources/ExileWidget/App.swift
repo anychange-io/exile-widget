@@ -40,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var netWindow: DesktopWindow?, netView: NetStageView?, netVisible = false
     private lazy var prefsWindow = PreferencesWindow(settings: settings) { [weak self] in self?.toggleLogin() }
     private var observers: Set<AnyCancellable> = []
+    private let dock = ExileDock()
+    private var sigterm: DispatchSourceSignal?
     private var lastHidden: Set<String> = []
     private var statusItem: NSStatusItem!
     private var contentHeight: CGFloat = 0
@@ -78,6 +80,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alerts.enabled = settings.isVisible(.alerts)
         if alerts.enabled { alerts.requestPermission() }
         monitor.flowDNS = settings.isVisible(.flowDNS)
+        applyDock()
+        // pkill / launchctl stop send SIGTERM, which skips applicationWillTerminate: route it
+        // through terminate so Apple's Dock always comes back.
+        signal(SIGTERM, SIG_IGN)
+        let src = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        src.setEventHandler { NSApp.terminate(nil) }
+        src.resume()
+        sigterm = src
         updateSamplingFlags()
         monitor.onFlows = { [weak self] snap in
             guard let self, self.netVisible else { return }
@@ -89,6 +99,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lastHidden = settings.hidden
         settings.$hidden.dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.settingsChanged() }.store(in: &observers)
+        settings.$brightness.dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] v in self?.dock.brightness = CGFloat(v) }.store(in: &observers)
         settings.$interval.dropFirst().removeDuplicates().receive(on: DispatchQueue.main)
             .sink { [weak self] v in self?.monitor.setInterval(v) }.store(in: &observers)
         monitor.onRefresh = { [weak self] state in
@@ -127,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func screensChanged() {
         place()
         placeStages()
+        dock.place()
     }
 
     private func settingsChanged() {
@@ -138,7 +151,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if alerts.enabled { alerts.requestPermission() }
         }
         monitor.flowDNS = settings.isVisible(.flowDNS)
+        applyDock()
         applyStageSettings()
+    }
+
+    private func applyDock() {
+        dock.autohide = settings.isVisible(.dockAutohide)
+        dock.brightness = CGFloat(settings.brightness)
+        dock.setEnabled(settings.isVisible(.dock))
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if dock.enabled { SystemDock.restore() }
     }
 
     // MARK: Center stages (CPU above, GPU below)
@@ -260,6 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // EXILE_FORCE_VISIBLE=1: draw even when covered (screenshots / diagnostics).
         if ProcessInfo.processInfo.environment["EXILE_FORCE_VISIBLE"] != nil { blockers = [] }
         func covered(_ r: CGRect) -> Bool { Self.isCovered(r, by: blockers) }
+        dock.updateOverlap(blockers)
 
         // fittingSize runs a SwiftUI layout pass: measure only every ~10 s.
         coverageTicks += 1
@@ -510,6 +535,12 @@ struct ExileWidgetMain {
             _ = n.sample(top: 10)
             Thread.sleep(forTimeInterval: 2)
             for e in n.sample(top: 10) { print(String(format: "%-28@ ↓ %@  ↑ %@", e.name as NSString, Fmt.rate(e.inPerSec), Fmt.rate(e.outPerSec))) }
+            exit(0)
+        }
+
+        // `ExileWidget --dock-restore`: put Apple's Dock back as it was (used by the uninstaller).
+        if args.contains("--dock-restore") {
+            MainActor.assumeIsolated { SystemDock.restore() }
             exit(0)
         }
 

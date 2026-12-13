@@ -65,6 +65,23 @@ visible; rates are differences between snapshots. Server names come from reverse
 resolver, cached, never for private addresses (switch it off in the settings). The center stages move into the
 space between the widget and this panel and scale down if needed.
 
+## Exile Dock (bottom)
+
+Apple's Dock icons cannot be restyled: most of them belong to system apps protected by SIP. So Exile hides
+Apple's Dock (autohide with a 1000 s delay; the previous values are saved) and draws its own along the bottom
+edge, above windows: thin white line glyphs (SF Symbols mapped per app, initials for unknown apps), a dot under
+running apps, the frontmost one brighter, the name on hover, no glass and no box, only a soft dark pool that
+fades out on every side.
+
+- click: launch, or bring forward (and reopen a window); right click: show, hide, show in Finder, keep in /
+  remove from the Dock, quit
+- drop files on an app to open them with it, on the trash to throw them away, on Downloads to move them there
+- it steps aside when a window reaches into it and comes back when the pointer touches the bottom edge
+- pinned apps are seeded from Apple's Dock once; after that they are Exile's own list
+
+Switching it off (settings → *Exile Dock*), quitting the app and `install.sh --uninstall` all put Apple's Dock
+back exactly as it was. By hand: `defaults delete com.apple.dock autohide-delay; killall Dock`.
+
 ## Use
 
 The pulse icon in the menu bar: *Podešavanja…* (⌘,) has a checkbox for every section and its parts (CPU cores,
