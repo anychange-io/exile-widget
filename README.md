@@ -99,6 +99,14 @@ crypto pair (GPU on request); each one is a checkbox in the settings, and with a
 comes back. Values turn red only when critical. On a dark wallpaper macOS 26 draws the bar without a background;
 if yours has one: System Settings → Menu Bar → *Show menu bar background*.
 
+## Screen saver
+
+`Exile.saver` (installed by `install.sh`, or `scripts/build-saver.sh --install`): black, a thin clock, the date
+in spaced capitals, one soft point of light per CPU core glowing with its load, and one line of live values
+(CPU, memory, network, temperature, battery). The group drifts to a new place every two minutes. Pick *Exile* in
+System Settings → Screen Saver. The lock screen itself cannot be restyled by apps; with *Require password after
+screen saver begins*, this is what shows until you unlock.
+
 ## Use
 
 The pulse icon in the menu bar: *Podešavanja…* (⌘,) has a checkbox for every section and its parts (CPU cores,

@@ -25,7 +25,7 @@ if [[ "${1:-}" == "--uninstall" ]]; then
   fi
   pkill -x ExileWidget 2>/dev/null || true
   sleep 1
-  rm -rf "$APP"
+  rm -rf "$APP" "$HOME/Library/Screen Savers/Exile.saver"
   defaults delete local.exile.widget >/dev/null 2>&1 || true
   say "Exile Widget uklonjen."
   exit 0
@@ -60,6 +60,7 @@ fi
 say "Gradim (prvi put traje ~1 min)…"
 LOG="$(mktemp -t exile-build)"
 "$SRC/scripts/build-app.sh" --install >"$LOG" 2>&1 || { tail -20 "$LOG" >&2; die "Build nije uspeo (ceo log: $LOG)."; }
+"$SRC/scripts/build-saver.sh" --install >>"$LOG" 2>&1 || say "Screen saver se nije izgradio (log: $LOG), widget radi i bez njega."
 [[ -x "$BIN" ]] || die "Build nije napravio aplikaciju."
 
 # Built locally = no quarantine flag, so Gatekeeper does not block it.
