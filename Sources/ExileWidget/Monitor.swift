@@ -212,7 +212,7 @@ final class Monitor: ObservableObject {
 @MainActor
 final class Settings: ObservableObject {
     enum Section: String, CaseIterable, Identifiable {
-        case header, cpu, gpu, memory, disk, network, power, processes, cpuStage, metal, netFlows, crypto, dock, alerts
+        case header, cpu, gpu, memory, disk, network, power, processes, cpuStage, metal, netFlows, crypto, dock, menuBar, alerts
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -229,6 +229,7 @@ final class Settings: ObservableObject {
             case .netFlows: return "Mrežni tokovi (desno)"
             case .dock: return "Exile Dock (dole, umesto Apple-ovog)"
             case .crypto: return "Kripto tickeri (gore u centru)"
+            case .menuBar: return "Vrednosti u traci menija"
             case .alerts: return "Upozorenja"
             }
         }
@@ -248,6 +249,7 @@ final class Settings: ObservableObject {
         case flowDiagram, flowConnections, flowListening, flowLoopback, flowDNS
         case dockAutohide
         case cryptoChart, cryptoChange, cryptoHighLow, cryptoColors
+        case mbCPU, mbGPU, mbMemory, mbNetwork, mbTemp, mbCrypto
         case alertRunaway, alertMemory, alertDisk, alertThermal, alertNotify
         var id: String { rawValue }
         var section: Section {
@@ -263,6 +265,7 @@ final class Settings: ObservableObject {
             case .flowDiagram, .flowConnections, .flowListening, .flowLoopback, .flowDNS: return .netFlows
             case .dockAutohide: return .dock
             case .cryptoChart, .cryptoChange, .cryptoHighLow, .cryptoColors: return .crypto
+            case .mbCPU, .mbGPU, .mbMemory, .mbNetwork, .mbTemp, .mbCrypto: return .menuBar
             case .alertRunaway, .alertMemory, .alertDisk, .alertThermal, .alertNotify: return .alerts
             }
         }
@@ -292,6 +295,12 @@ final class Settings: ObservableObject {
             case .cryptoChange: return "promena za 24 h"
             case .cryptoHighLow: return "maksimum, minimum i promet 24 h"
             case .cryptoColors: return "zeleno i crveno za rast i pad"
+            case .mbCPU: return "CPU"
+            case .mbGPU: return "GPU"
+            case .mbMemory: return "memorija"
+            case .mbNetwork: return "mreža ↓ ↑"
+            case .mbTemp: return "temperatura CPU-a"
+            case .mbCrypto: return "prvi kripto par"
             case .alertRunaway: return "proces iznad 100% CPU-a 10 min"
             case .alertMemory: return "kritičan pritisak memorije"
             case .alertDisk: return "skoro pun disk"
@@ -300,7 +309,7 @@ final class Settings: ObservableObject {
             }
         }
         /// Off until switched on.
-        var defaultOff: Bool { self == .flowLoopback || self == .cryptoColors }
+        var defaultOff: Bool { self == .flowLoopback || self == .cryptoColors || self == .mbGPU }
     }
 
     @Published var hidden: Set<String> {

@@ -23,6 +23,7 @@ struct PreferencesView: View {
                     group("Centar", [.cpuStage, .metal])
                     group("Desno", [.netFlows])
                     group("Dole", [.dock])
+                    group("Traka menija", [.menuBar])
                     group("Upozorenja", [.alerts])
                     general
                 }

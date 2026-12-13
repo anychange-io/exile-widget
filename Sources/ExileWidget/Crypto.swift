@@ -78,6 +78,9 @@ final class CryptoModel: ObservableObject {
         symbols = []
     }
 
+    /// The newest price, published or not (the menu bar shows it even while the strip is covered).
+    func latest(_ symbol: String) -> CryptoQuote? { pendingQuotes[symbol] ?? quotes[symbol] }
+
     private func flush() {
         if !pendingQuotes.isEmpty { quotes.merge(pendingQuotes) { $1 }; pendingQuotes = [:] }
         if !pendingCloses.isEmpty { closes.merge(pendingCloses) { $1 }; pendingCloses = [:] }

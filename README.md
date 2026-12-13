@@ -91,6 +91,14 @@ fades out on every side.
 Switching it off (settings → *Exile Dock*), quitting the app and `install.sh --uninstall` all put Apple's Dock
 back exactly as it was. By hand: `defaults delete com.apple.dock autohide-delay; killall Dock`.
 
+## Menu bar
+
+Apple's menu bar stays (app menus live there and windows start under it), but Exile's item in it shows live
+values in the widget's typography instead of an icon: CPU, memory, network ↓ ↑, CPU temperature and the first
+crypto pair (GPU on request); each one is a checkbox in the settings, and with all of them off the pulse icon
+comes back. Values turn red only when critical. On a dark wallpaper macOS 26 draws the bar without a background;
+if yours has one: System Settings → Menu Bar → *Show menu bar background*.
+
 ## Use
 
 The pulse icon in the menu bar: *Podešavanja…* (⌘,) has a checkbox for every section and its parts (CPU cores,

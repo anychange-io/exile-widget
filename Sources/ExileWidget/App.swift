@@ -117,6 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         monitor.onRefresh = { [weak self] state in
             guard let self else { return }
             self.alerts.evaluate(state)
+            self.updateStatusTitle(state)
             let b = CGFloat(self.settings.brightness)
             if self.metalVisible { self.metalView?.update(state.metal, gpuTemp: state.thermal?.gpu, brightness: b) }
             if self.cpuVisible {
@@ -169,7 +170,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var activeCryptoSymbols: [String] { settings.cryptoSymbols.filter { !$0.isEmpty } }
 
     private func applyCrypto() {
-        if settings.isVisible(.crypto), !activeCryptoSymbols.isEmpty {
+        let wantTickers = settings.isVisible(.crypto) && !activeCryptoSymbols.isEmpty
+        let wantMenuBar = settings.isVisible(.mbCrypto) && !activeCryptoSymbols.isEmpty
+        if wantTickers || wantMenuBar { crypto.start(symbols: activeCryptoSymbols, range: settings.cryptoRange) }
+        else { crypto.stop() }
+        if wantTickers {
             if cryptoWindow == nil {
                 let w = DesktopWindow()
                 let host = ClickThroughHostingView(rootView: AnyView(EmptyView()))
@@ -178,13 +183,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 w.contentView = host
                 cryptoWindow = w
             }
-            crypto.start(symbols: activeCryptoSymbols, range: settings.cryptoRange)
             cryptoWindow?.orderFrontRegardless()
         } else {
-            crypto.stop()
             cryptoWindow?.orderOut(nil)
             cryptoVisible = false
+            crypto.isVisible = false        // keep prices fresh for the menu bar without redrawing
         }
+        updateStatusTitle(monitor.latest)
     }
 
     private func applyDock() {
@@ -414,13 +419,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Menu bar
 
     private func setUpStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: "Exile Widget")
-        }
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.autosaveName = "ExileWidget"
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
+        updateStatusTitle(monitor.latest)
+    }
+
+    /// The menu bar item: live values in the widget's typography (small spaced labels, thin
+    /// figures), or the pulse icon when every value is switched off.
+    private func updateStatusTitle(_ s: MonitorState) {
+        guard let button = statusItem?.button else { return }
+        let dark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let ink = dark ? NSColor.white : NSColor.black
+        let on = { (i: Settings.Item) in self.settings.isVisible(i) }
+        let out = NSMutableAttributedString()
+        let figure = "\u{2007}"
+        func pad(_ v: String, _ width: Int) -> String { String(repeating: figure, count: max(0, width - v.count)) + v }
+        func add(_ label: String, _ value: String, alert: Bool = false) {
+            if out.length > 0 { out.append(NSAttributedString(string: "   ")) }
+            if !label.isEmpty {
+                out.append(NSAttributedString(string: label + " ", attributes: [
+                    .font: NSFont.systemFont(ofSize: 8.5, weight: .semibold), .kern: 1.4,
+                    .foregroundColor: ink.withAlphaComponent(0.5), .baselineOffset: 1.5]))
+            }
+            out.append(NSAttributedString(string: value, attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .light),
+                .foregroundColor: alert ? NSColor(red: 0.88, green: 0.36, blue: 0.33, alpha: 1) : ink.withAlphaComponent(0.88)]))
+        }
+        if on(.mbCPU), let c = s.cpu { add("CPU", pad("\(Int((c.total * 100).rounded()))%", 4), alert: c.total > 0.9) }
+        if on(.mbGPU), let g = s.gpu { add("GPU", pad("\(Int((g * 100).rounded()))%", 4)) }
+        if on(.mbMemory), let m = s.memory {
+            add("MEM", String(format: "%.1f", Double(m.used) / 1_073_741_824), alert: m.pressure == .critical)
+        }
+        if on(.mbNetwork), let n = s.network {
+            add("", "↓" + pad(NetStageView.short(n.inPerSec), 5) + " ↑" + pad(NetStageView.short(n.outPerSec), 5))
+        }
+        if on(.mbTemp), let t = s.thermal?.cpu { add("", "\(Int(t.rounded()))°", alert: t >= 95) }
+        if on(.mbCrypto), let sym = activeCryptoSymbols.first, let q = crypto.latest(sym) {
+            add(CryptoModel.split(sym).0, CryptoModel.price(q.price))
+        }
+        if out.length == 0 {
+            button.attributedTitle = NSAttributedString()
+            button.image = NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: "Exile Widget")
+        } else {
+            button.image = nil
+            button.attributedTitle = out
+        }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
